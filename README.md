@@ -4,9 +4,16 @@ Save recipes, plan the week's dinners, track your pantry and generate a shopping
 
 ## Try it
 
-In Obsidian, choose **Open folder as vault**, pick `test-vault`, and trust the author when asked. The plugin is already installed there. Click the chef's hat in the ribbon.
+Needs Node 22.18 or later.
 
-To use it in your own vault, copy `test-vault/.obsidian/plugins/kitchen/` to `<vault>/.obsidian/plugins/` and enable **Kitchen** under Community plugins.
+```sh
+npm install
+npm run build
+```
+
+This builds the plugin and installs it in `test-vault`. In Obsidian, choose **Open folder as vault**, pick `test-vault`, and trust the author when asked. Then click the chef's hat in the ribbon.
+
+To use it in your own vault, copy the contents of `dist/` to `<vault>/.obsidian/plugins/kitchen/` and enable **Kitchen** under Community plugins.
 
 ## How it works
 
@@ -42,9 +49,7 @@ Folders and the first day of the week can be changed in settings.
 
 ## Development
 
-Needs Node 22.18 or later. Run `npm install` first.
-
-- `npm run build` type-checks and builds into `dist/` and the test vault. Commit the test vault's copy along with source changes.
+- `npm run build` type-checks and builds into `dist/` and the test vault.
 - `npm run dev` rebuilds into the test vault on change. Reload the plugin in Obsidian to see it.
 - `npm test` runs the unit tests for `src/core/`, which has no Obsidian dependency.
 - `npm run vault:reset` restores the test vault's sample plan and pantry.
