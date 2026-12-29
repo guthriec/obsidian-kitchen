@@ -29,7 +29,7 @@ export class KitchenSettingTab extends PluginSettingTab {
           await plugin.saveSettings();
         }));
     folder("recipesFolder", "Recipes folder", "Every note in this folder is treated as a recipe.");
-    folder("kitchenFolder", "Kitchen folder", "Holds the meal plan, pantry and shopping lists. Existing notes are not moved when you change this.");
+    folder("kitchenFolder", "Kitchen folder", "Where new plan, pantry and shopping notes are created. You can move or rename them afterwards.");
     new Setting(containerEl).setName("First day of the week").addDropdown((d) => {
       WEEKDAYS.forEach((day, i) => d.addOption(String(i), day));
       d.setValue(String(plugin.settings.firstDay)).onChange(async (v) => {

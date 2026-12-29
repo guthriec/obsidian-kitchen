@@ -1,3 +1,6 @@
+---
+kitchen: pantry
+---
 # Pantry
 
 Edit this note directly or use the Pantry tab. Move an item between headings to change its level.

@@ -13,7 +13,10 @@ for (const [day, recipe] of [
   [0, "Chickpea Curry"], [0, "Garlic Naan"], [1, "Lemon Roast Chicken"], [3, "Vegetable Fried Rice"], [4, "Black Bean Tacos"], [6, "Spaghetti Bolognese"],
 ] as const) plan = addMeal(plan, addDays(next, day), recipe);
 
-const pantry = `# Pantry
+const pantry = `---
+kitchen: pantry
+---
+# Pantry
 
 Edit this note directly or use the Pantry tab. Move an item between headings to change its level.
 
@@ -43,6 +46,6 @@ Edit this note directly or use the Pantry tab. Move an item between headings to 
 
 rmSync(dir, { recursive: true, force: true });
 mkdirSync(dir, { recursive: true });
-writeFileSync(new URL("Meal Plan.md", dir), plan);
+writeFileSync(new URL("Meal Plan.md", dir), `---\nkitchen: plan\n---\n${plan}`);
 writeFileSync(new URL("Pantry.md", dir), pantry);
 console.log(`Test vault reset. Dinners planned for the week of ${next}.`);

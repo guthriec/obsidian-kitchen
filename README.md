@@ -11,11 +11,13 @@ npm install
 npm run build
 ```
 
-This builds the plugin and installs it in `test-vault`. In Obsidian, choose **Open folder as vault**, pick `test-vault`, and trust the author when asked. Then click the chef's hat in the ribbon.
+This builds the plugin and installs it in `test-vault`. In Obsidian, choose **Open folder as vault**, pick `test-vault`, and trust the author when asked. Then open `Kitchen/Meal Plan` from the file list.
 
 To use it in your own vault, copy the contents of `dist/` to `<vault>/.obsidian/plugins/kitchen/` and enable **Kitchen** under Community plugins.
 
 ## How it works
+
+Notes with a `kitchen` property open as interactive screens, however you get to them. Kitchen creates them for you, and you can move or rename them freely. To edit the Markdown instead, use the pencil button at the top right; **Open in Kitchen** in the note's **⋮** menu switches back. In a new vault, run **Kitchen: Plan dinners** from the command palette once to create the notes.
 
 **Recipes** are the notes in `Recipes/`. Kitchen reads the list under the `Ingredients` heading, amount first (`400 g spaghetti`). Subheadings such as "For the sauce" are fine.
 
@@ -39,11 +41,13 @@ The template is selected automatically on recipe pages. Recipes whose method is 
 
 ## Files
 
-| Note | Format |
-| --- | --- |
-| `Kitchen/Meal Plan.md` | `## 2027-01-04 Monday`, then `- [ ] [[Recipe]]`. `[x]` means cooked. |
-| `Kitchen/Pantry.md` | Items under `## Plenty`, `## Low` and `## Out`. `- Rice (aka basmati rice)` adds another name. |
-| `Kitchen/Shopping/Week of 2027-01-04.md` | A checklist you can also use on your phone. |
+| Properties | Default location | Format |
+| --- | --- | --- |
+| `kitchen: plan` | `Kitchen/Meal Plan.md` | `## 2027-01-04 Monday`, then `- [ ] [[Recipe]]`. `[x]` means cooked. |
+| `kitchen: pantry` | `Kitchen/Pantry.md` | Items under `## Plenty`, `## Low` and `## Out`. `- Rice (aka basmati rice)` adds another name. |
+| `kitchen: shopping` and `week: 2027-01-04` | `Kitchen/Shopping/Week of 2027-01-04.md` | A checklist you can also use on your phone. |
+
+If two notes have the same properties, Kitchen uses the one at the default location, or else the first by path. The other opens as ordinary Markdown.
 
 Folders and the first day of the week can be changed in settings.
 

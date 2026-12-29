@@ -1,7 +1,7 @@
 # Kitchen test vault
 
 1. If Obsidian asks, choose **Trust author and enable plugins**.
-2. Click the chef's hat in the left ribbon.
+2. Open [[Meal Plan]].
 
 Things to try:
 

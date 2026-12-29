@@ -1,4 +1,4 @@
-import { ItemView, Menu, Notice, setIcon, type WorkspaceLeaf } from "obsidian";
+import { FileView, Keymap, Menu, Notice, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { addDays, formatDate, toIso, weekDates } from "./core/dates.ts";
 import { type Ingredient, parseIngredient } from "./core/ingredients.ts";
 import {
@@ -8,10 +8,9 @@ import { addMeal, removeMeal, setCooked } from "./core/plan.ts";
 import { addExtra, type ParsedLine, removeLines, type Section, SECTION_TITLE, setChecked } from "./core/shopping.ts";
 import type KitchenPlugin from "./main.ts";
 import { notifyError, PickModal, ReviewModal, segmented } from "./modals.ts";
-import type { KitchenData, PlannedMeal, Recipe, ShoppingState } from "./store.ts";
+import type { KitchenData, PlannedMeal, Recipe, ShoppingState, Tab } from "./store.ts";
 
 export const VIEW_TYPE = "kitchen-view";
-export type Tab = "plan" | "shopping" | "pantry" | "recipes";
 const TABS: [Tab, string, string][] = [
   ["plan", "Plan", "calendar-days"],
   ["shopping", "Shopping", "shopping-cart"],
@@ -21,7 +20,10 @@ const TABS: [Tab, string, string][] = [
 const STATUS_ICON: Record<Status, string> = { pantry: "check", low: "battery-low", shop: "shopping-cart" };
 const LEVEL_CHOICES = LEVELS.map((value) => ({ value, label: LEVEL_LABEL[value] }));
 
-export class KitchenView extends ItemView {
+/** Shows a Kitchen note (plan, pantry or shopping list) as an interactive screen instead of Markdown. */
+export class KitchenView extends FileView {
+  allowNoFile = true; // The recipes screen, and weeks without a shopping list, have no note.
+  navigation = true;
   private plugin: KitchenPlugin;
   private tab: Tab = "plan";
   private week: string;
@@ -32,24 +34,40 @@ export class KitchenView extends ItemView {
     super(leaf);
     this.plugin = plugin;
     this.week = plugin.store.nextWeek();
+    this.addAction("file-pen-line", "Edit as Markdown", () => {
+      if (this.file) this.run(() => this.plugin.openAsMarkdown(this.leaf, this.file!.path));
+      else new Notice("This screen has no note to edit.");
+    });
   }
 
   getViewType() { return VIEW_TYPE; }
-  getDisplayText() { return "Kitchen"; }
+  getDisplayText() { return this.file?.basename ?? TABS.find(([tab]) => tab === this.tab)![1]; }
   getIcon() { return "chef-hat"; }
 
   private get store() { return this.plugin.store; }
 
-  async onOpen() { await this.refresh(); }
+  getState(): Record<string, unknown> {
+    return { ...super.getState(), tab: this.tab, week: this.week };
+  }
 
-  async show(tab: Tab, week?: string) {
-    this.tab = tab;
-    if (week) this.week = week;
+  async setState(state: any, result: ViewStateResult): Promise<void> {
+    const before = `${this.tab} ${this.week}`;
+    const screen = typeof state?.file === "string" ? this.store.screenFor(state.file) : null;
+    this.tab = screen?.tab ?? state?.tab ?? this.tab;
+    this.week = screen?.week ?? state?.week ?? this.week;
+    await super.setState(state, result);
+    if (before !== `${this.tab} ${this.week}`) {
+      result.history = true; // Lets back and forward move between screens.
+      this.contentEl.scrollTop = 0;
+    }
     await this.refresh();
   }
 
+  private show(tab: Tab, week = this.week) { return this.plugin.show(this.leaf, tab, week); }
+
   /** Called when the first day of the week changes. */
   async realign() {
+    if (this.tab === "shopping" && this.file) return; // Tied to its note's week.
     this.week = this.store.nextWeek();
     await this.refresh();
   }
@@ -91,10 +109,7 @@ export class KitchenView extends ItemView {
       const b = nav.createEl("button", { attr: { role: "tab", "aria-selected": String(tab === this.tab), "data-focus": `tab-${tab}` } });
       setIcon(b.createSpan(), icon);
       b.createSpan({ text: label });
-      b.onclick = () => {
-        this.contentEl.scrollTop = 0;
-        void this.show(tab);
-      };
+      b.onclick = () => this.run(() => this.show(tab));
     }
   }
 
@@ -106,7 +121,7 @@ export class KitchenView extends ItemView {
 
   private renderWeekNav(root: HTMLElement): HTMLElement {
     const bar = root.createDiv({ cls: "kitchen-bar" });
-    const go = (week: string) => { this.week = week; void this.refresh(); };
+    const go = (week: string) => this.run(() => this.show(this.tab, week));
     this.iconButton(bar, "chevron-left", "Previous week", () => go(addDays(this.week, -7)));
     this.iconButton(bar, "chevron-right", "Next week", () => go(addDays(this.week, 7)));
     const day = { day: "numeric", month: "short" } as const;
@@ -135,7 +150,7 @@ export class KitchenView extends ItemView {
   }
 
   private openNote(path: string, e?: MouseEvent) {
-    void this.app.workspace.openLinkText(path, "", e && (e.metaKey || e.ctrlKey) ? "tab" : true);
+    void this.app.workspace.openLinkText(path, "", e ? Keymap.isModEvent(e) : false);
   }
 
   private count(recipe: Recipe, pantry: PantryItem[]) {
@@ -274,7 +289,10 @@ export class KitchenView extends ItemView {
 
   private renderShopping(root: HTMLElement, data: KitchenData, state: ShoppingState) {
     const bar = this.renderWeekNav(root);
-    const update = () => this.run(() => this.store.updateShopping(this.week));
+    const update = () => this.run(async () => {
+      await this.store.updateShopping(this.week);
+      await this.show("shopping"); // Attach the note if it was only just created.
+    });
     if (!state.exists) {
       const empty = root.createDiv({ cls: "kitchen-empty" });
       empty.createEl("p", { text: "No shopping list for this week yet." });
@@ -282,7 +300,6 @@ export class KitchenView extends ItemView {
       return;
     }
     const week = this.week;
-    this.iconButton(bar, "file-text", "Open as note", (e) => this.openNote(this.store.shoppingPath(week), e));
     const done = state.lines.filter((l) => l.checked);
     const put = bar.createEl("button", { text: "Put ticked items in pantry" });
     put.disabled = !done.length;
@@ -343,11 +360,6 @@ export class KitchenView extends ItemView {
       const existing = findItem(data.pantry, statusKey({ name: v }));
       if (existing) new Notice(`${existing.name} is already in your pantry. Set to Plenty.`);
       return this.store.editPantry((t) => setLevel(t, v, "plenty"));
-    });
-    bar.createDiv({ cls: "kitchen-spacer" });
-    this.iconButton(bar, "file-text", "Open as note", (e) => {
-      if (this.app.vault.getFileByPath(this.store.pantryPath)) this.openNote(this.store.pantryPath, e);
-      else new Notice("Add an item first to create the pantry note.");
     });
     if (!data.pantry.length) {
       root.createDiv({ cls: "kitchen-empty" }).createEl("p", { text: "Your pantry is empty. Add what you keep at home, such as rice, olive oil or eggs." });

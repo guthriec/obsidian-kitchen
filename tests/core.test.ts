@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addDays, startOfWeek, weekDates } from "../src/core/dates.ts";
+import { addProperties, splitFrontmatter } from "../src/core/frontmatter.ts";
 import { nameKey, parseIngredient, parseIngredientLine, totalAmount } from "../src/core/ingredients.ts";
 import { addAlias, EMPTY_PANTRY, findItem, parsePantry, removeItem, setLevel, statusOf } from "../src/core/pantry.ts";
 import { addMeal, EMPTY_PLAN, parsePlan, removeMeal, setCooked } from "../src/core/plan.ts";
@@ -151,4 +152,14 @@ test("shopping: updating keeps ticks, extras and hand-typed items", () => {
   assert.equal(by["Kitchen roll"]!.section, "extras");
   assert.equal(by["Napkins"]!.section, "extras");
   assert.equal(parseShopping(removeLines(more, [by["Leek"]!])).length, parseShopping(more).length - 1);
+});
+
+test("frontmatter: properties are added without disturbing existing ones", () => {
+  const { front, body } = splitFrontmatter("---\ntags:\n  - food\nkitchen: pantry\n---\n# Pantry\n---\nmore\n");
+  assert.equal(body, "# Pantry\n---\nmore\n");
+  assert.equal(addProperties(front, { kitchen: "pantry" }), front);
+  assert.equal(addProperties(front, { week: "2027-01-04" }), "---\ntags:\n  - food\nkitchen: pantry\nweek: 2027-01-04\n---\n");
+  assert.equal(addProperties("", { kitchen: "plan" }), "---\nkitchen: plan\n---\n");
+  assert.deepEqual(splitFrontmatter("# Plan\n"), { front: "", body: "# Plan\n" });
+  assert.equal(addProperties(splitFrontmatter("---\n---\nx").front, { a: "b" }), "---\na: b\n---\n");
 });

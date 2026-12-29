@@ -1,3 +1,6 @@
+---
+kitchen: plan
+---
 # Meal plan
 
 ## 2026-12-28 Monday
