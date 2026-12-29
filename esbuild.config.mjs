@@ -26,7 +26,6 @@ const ctx = await esbuild.context({
   format: "cjs",
   target: "es2022",
   outfile: "dist/main.js",
-  sourcemap: watch ? "inline" : false,
   logLevel: "info",
   plugins: [install],
 });

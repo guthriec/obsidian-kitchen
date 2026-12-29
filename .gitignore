@@ -1,7 +1,10 @@
 node_modules/
 dist/
 .DS_Store
-# Built plugin and per-machine Obsidian state in the test vault
-test-vault/.obsidian/plugins/
+# Per-machine Obsidian state in the test vault. The built plugin there is committed on purpose,
+# so that the vault works straight from a checkout.
+test-vault/.obsidian/plugins/*/data.json
+test-vault/.obsidian/appearance.json
+test-vault/.obsidian/core-plugins.json
 test-vault/.obsidian/workspace*.json
 test-vault/.trash/

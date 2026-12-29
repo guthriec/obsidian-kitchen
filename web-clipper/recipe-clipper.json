@@ -1,0 +1,13 @@
+{
+	"schemaVersion": "0.1.0",
+	"name": "Kitchen recipe",
+	"behavior": "create",
+	"noteContentFormat": "## Ingredients\n\n{{schema:@Recipe:recipeIngredient|list}}\n\n## Method\n\n{{schema:@Recipe:recipeInstructions[*].text|list:numbered}}",
+	"properties": [
+		{ "name": "servings", "value": "{{schema:@Recipe:recipeYield|first}}", "type": "text" },
+		{ "name": "source", "value": "{{url}}", "type": "text" }
+	],
+	"triggers": ["schema:@Recipe"],
+	"noteNameFormat": "{{schema:@Recipe:name}}",
+	"path": "Recipes"
+}
