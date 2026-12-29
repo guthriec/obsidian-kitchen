@@ -49,11 +49,17 @@ export function findItem(pantry: PantryItem[], key: string): PantryItem | undefi
   return pantry.find((i) => i.key === key) ?? pantry.find((i) => keysOf(i).includes(key));
 }
 
+/** The pantry item an ingredient uses. A match the user made in the recipe beats matching by name. */
+function itemFor(pantry: PantryItem[], { key, match }: Matchable): PantryItem | undefined {
+  return (match && findItem(pantry, match)) || findItem(pantry, key);
+}
+
 /** "pantry" and "low" can be cooked with what's at home; "shop" can't. */
+type Matchable = Pick<Ingredient, "key" | "match">;
 export type Status = "pantry" | "low" | "shop";
 
-export function statusOf(pantry: PantryItem[], ingredient: Pick<Ingredient, "key">): { status: Status; item?: PantryItem } {
-  const item = findItem(pantry, ingredient.key);
+export function statusOf(pantry: PantryItem[], ingredient: Matchable): { status: Status; item?: PantryItem } {
+  const item = itemFor(pantry, ingredient);
   if (!item || item.level === "out") return { status: "shop", item };
   return { status: item.level === "low" ? "low" : "pantry", item };
 }
@@ -90,17 +96,4 @@ export function setLevel(markdown: string, name: string, level: Level): string {
   if (found.level === level) return markdown;
   const line = items.find((l) => l.item === found)!;
   return insert(removeItem(markdown, found.key), line.text, level);
-}
-
-/** Record that a recipe's wording ("garbanzo beans") means this pantry item ("Chickpeas"). */
-export function addAlias(markdown: string, key: string, alias: string): string {
-  const { lines, items } = scan(markdown);
-  const line = items.find((l) => l.item.key === key);
-  const clean = alias.replace(/[(),]/g, " ").replace(/\s+/g, " ").trim();
-  if (!line || !clean || keysOf(line.item).includes(nameKey(clean))) return markdown;
-  const aka = `(aka ${[...line.item.aliases, clean].join(", ")})`;
-  const old = /\(aka [^)]*\)/i;
-  const source = lines[line.index]!;
-  lines[line.index] = old.test(source) ? source.replace(old, () => aka) : `${source.trimEnd()} ${aka}`;
-  return lines.join("\n");
 }

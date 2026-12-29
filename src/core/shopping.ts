@@ -89,21 +89,28 @@ export function renderShopping(weekStart: string, wanted: ShoppingLine[], pantry
   const old = parseShopping(existing).filter((l) => l.section !== "extras");
   const oldByKey = new Map(old.map((l) => [nameKey(l.name), l]));
   const wantedKeys = new Set(wanted.map((l) => nameKey(l.name)));
+  const extraLines = parseShopping(existing).filter((l) => l.section === "extras");
+  const absorbed = new Set<string>();
   const lines = wanted.map((l) => {
     const before = oldByKey.get(nameKey(l.name));
-    return { ...l, checked: !!before?.checked && stillBought(before, l) };
+    if (before) return { ...l, checked: before.checked && stillBought(before, l) };
+    // Bought, dropped from the plan, then planned again (say, moved to another day): take the tick back from Extras.
+    const bought = extraLines.find((e) => e.checked && e.amount === l.amount && nameKey(e.name) === nameKey(l.name));
+    if (bought) absorbed.add(bought.source);
+    return { ...l, checked: !!bought };
   });
   const rescued = old.filter((l) => {
     if (wantedKeys.has(nameKey(l.name))) return false;
     const typedByUser = l.section === "buy" && !l.recipes.length;
     return typedByUser || (l.checked && statusOf(pantry, { key: nameKey(l.name) }).status !== "pantry");
   });
-  const extras = existing.split(/^## Extras[ \t]*$/m)[1]?.trim() ?? "";
+  const extras = existing.split(/^## Extras[ \t]*$/m)[1]
+    ?.split("\n").filter((l) => !absorbed.has(l)).join("\n").trim() ?? "";
   const list = (s: Section) => lines.filter((l) => l.section === s).map(render);
   const block = (title: string, body: string[]) => [`## ${title}`, "", ...(body.length ? [...body, ""] : [])];
   return [
     `# Shopping for the week of ${weekStart}`, "",
-    "*Add your own items under Extras. Updating the list rewrites the other sections.*", "",
+    "*Add your own items under Extras. The other sections update themselves.*", "",
     ...block(SECTION_TITLE.buy, list("buy")),
     ...block(SECTION_TITLE.low, list("low")),
     ...block(SECTION_TITLE.extras, [...(extras ? [extras] : []), ...rescued.map((l) => render({ ...l, recipes: [] }))]),
@@ -120,8 +127,10 @@ export function addExtra(markdown: string, name: string): string {
 function editLines(markdown: string, targets: ParsedLine[], edit: (source: string) => string | null): string {
   const lines: (string | null)[] = markdown.split("\n");
   for (const t of targets) {
-    if (lines[t.line] !== t.source) throw new Error("The shopping list just changed. Please try again.");
-    lines[t.line] = edit(t.source);
+    // The list updates itself, so a line may have moved since it was shown.
+    const at = lines[t.line] === t.source ? t.line : lines.indexOf(t.source);
+    if (at < 0) throw new Error("The shopping list just changed. Please try again.");
+    lines[at] = edit(t.source);
   }
   return lines.filter((l) => l !== null).join("\n");
 }

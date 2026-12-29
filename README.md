@@ -23,9 +23,11 @@ Notes with a `kitchen` property open as interactive screens, however you get to 
 
 **Plan** shows one calendar week, opening on the coming one. Add any number of recipes to each day. Every recipe lists what to buy and what comes from the pantry.
 
-**Pantry** items are Plenty, Low or Out. Plenty and Low count as available; Out or untracked means a shop. Each recipe is checked on its own, so two dinners can rely on the same item. If a recipe words something differently, click the ingredient and choose **Same as a pantry item…**.
+**Pantry** items are Plenty, Low or Out. Plenty and Low count as available; Out or untracked means a shop. Each recipe is checked on its own, so two dinners can rely on the same item.
 
-**Shopping** combines the amounts for the week's uncooked dinners and also lists everything running low. Updating the list keeps your ticks and anything under Extras. A tick is cleared if the plan now needs more than you bought.
+Matching is deliberately strict: Kitchen ignores amounts, plurals, sizes (small, medium, large) and anything after a comma, and otherwise the names must be the same. When a recipe words something differently, click the ingredient and choose **Match to a pantry item…**. The match is remembered for that recipe, in its `pantry-matches` property. To make another name count in every recipe, add it to the pantry note: `- Rice (aka basmati rice)`. For ingredients the pantry tracks, **Show in pantry** in the same menu jumps to the entry.
+
+**Shopping** combines the amounts for the week's uncooked dinners and also lists everything running low. It updates itself whenever the plan, pantry or a recipe changes, keeping your ticks and anything under Extras. Lists for past weeks are left alone. A tick is cleared if the plan now needs more than you bought.
 
 **After cooking**, tick the dinner in the Plan tab and Kitchen asks what's left of each pantry item it used. The pantry never changes without you choosing it. Ticking the box in the note itself doesn't ask.
 

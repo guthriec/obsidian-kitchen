@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { addDays, startOfWeek, weekDates } from "../src/core/dates.ts";
 import { addProperties, splitFrontmatter } from "../src/core/frontmatter.ts";
 import { nameKey, parseIngredient, parseIngredientLine, totalAmount } from "../src/core/ingredients.ts";
-import { addAlias, EMPTY_PANTRY, findItem, parsePantry, removeItem, setLevel, statusOf } from "../src/core/pantry.ts";
+import { EMPTY_PANTRY, findItem, parsePantry, removeItem, setLevel, statusOf } from "../src/core/pantry.ts";
 import { addMeal, EMPTY_PLAN, parsePlan, removeMeal, setCooked } from "../src/core/plan.ts";
-import { parseRecipe, renderRecipe } from "../src/core/recipe.ts";
+import { applyMatches, parseRecipe, renderRecipe, setMatch } from "../src/core/recipe.ts";
 import { addExtra, buildShopping, parseShopping, removeLines, renderShopping, setChecked } from "../src/core/shopping.ts";
 
 test("weeks start on the configured day and cross year ends", () => {
@@ -17,7 +17,7 @@ test("weeks start on the configured day and cross year ends", () => {
 });
 
 const cases: [string, number | null, string | null, string][] = [
-  ["400 g chopped tomatoes", 400, "g", "tomato"],
+  ["400 g chopped tomatoes", 400, "g", "chopped tomato"],
   ["400g spaghetti", 400, "g", "spaghetti"],
   ["2 large red onions, finely diced", 2, null, "red onion"],
   ["1 ½ cups flour", 1.5, "cup", "flour"],
@@ -25,9 +25,9 @@ const cases: [string, number | null, string | null, string][] = [
   ["1/2 tsp salt", 0.5, "tsp", "salt"],
   ["2-3 cloves garlic", 3, "clove", "garlic"],
   ["4 garlic cloves, crushed", 4, "clove", "garlic"],
-  ["1 tin chopped tomatoes", 1, "tin", "tinned tomato"],
-  ["400g tin chopped tomatoes", 1, "tin", "tinned tomato"],
-  ["2 x 400g tins chopped tomatoes", 2, "tin", "tinned tomato"],
+  ["1 tin chopped tomatoes", 1, "tin", "tinned chopped tomato"],
+  ["400g tin chopped tomatoes", 1, "tin", "tinned chopped tomato"],
+  ["2 x 400g tins chopped tomatoes", 2, "tin", "tinned chopped tomato"],
   ["1 (400g) can chickpeas", 1, "tin", "tinned chickpea"],
   ["2 x 150g salmon fillets", 300, "g", "salmon fillet"],
   ["1,5 kg potatoes", 1.5, "kg", "potato"],
@@ -35,15 +35,15 @@ const cases: [string, number | null, string | null, string][] = [
   ["a pinch of salt", 1, "pinch", "salt"],
   ["half a lemon", 0.5, null, "lemon"],
   ["Olive oil for frying", null, null, "olive oil"],
-  ["Freshly ground black pepper to taste", null, null, "black pepper"],
-  ["600 g skinless, boneless chicken thighs", 600, "g", "chicken thigh"],
+  ["Black pepper to taste", null, null, "black pepper"],
+  ["600 g skinless, boneless chicken thighs", 600, "g", "skinless boneless chicken thigh"],
   ["500 g minced beef", 500, "g", "minced beef"],
   ["**2** [[Lemons|lemons]]", 2, null, "lemon"],
   ["1 tsp cloves", 1, "tsp", "clove"],
   ["2 bay leaves", 2, null, "bay leaf"],
   ["1 bunch of coriander", 1, "bunch", "coriander"],
   ["1 bulb garlic", 1, "bulb", "garlic"],
-  ["1 whole chicken (about 1.6 kg)", 1, null, "chicken"],
+  ["1 whole chicken (about 1.6 kg)", 1, null, "whole chicken"],
 ];
 for (const [line, qty, unit, key] of cases) {
   test(`parses "${line}"`, () => {
@@ -102,8 +102,6 @@ test("pantry: edits move one line and keep everything else", () => {
   assert.match(md, /My notes\./);
   md = setLevel(md, "soy sauce", "low");
   assert.equal(findItem(parsePantry(md), "soy sauce")!.name, "Soy sauce");
-  md = addAlias(md, "rice", "basmati rice");
-  assert.equal(findItem(parsePantry(md), "basmati rice")!.key, "rice");
   md = removeItem(md, "rice");
   assert.equal(findItem(parsePantry(md), "rice"), undefined);
   assert.equal(parsePantry(md).length, 4);
@@ -162,4 +160,40 @@ test("frontmatter: properties are added without disturbing existing ones", () =>
   assert.equal(addProperties("", { kitchen: "plan" }), "---\nkitchen: plan\n---\n");
   assert.deepEqual(splitFrontmatter("# Plan\n"), { front: "", body: "# Plan\n" });
   assert.equal(addProperties(splitFrontmatter("---\n---\nx").front, { a: "b" }), "---\na: b\n---\n");
+});
+
+test("shopping: a tick survives a dinner being removed and planned again", () => {
+  const pantry = parsePantry(PANTRY);
+  const week = "2027-01-04";
+  const full = buildShopping([recipe("A", "2 leeks")], pantry);
+  let md = renderShopping(week, full, pantry);
+  md = setChecked(md, parseShopping(md).find((l) => l.name === "Leeks")!, true);
+  const without = renderShopping(week, buildShopping([], pantry), pantry, md);
+  assert.equal(parseShopping(without).find((l) => l.name === "Leeks")!.section, "extras");
+  assert.equal(renderShopping(week, full, pantry, without), md);
+});
+
+test("matching by name is strict", () => {
+  const pantry = parsePantry("## Plenty\n- Garlic\n- Sesame oil\n- Pasta\n- Tomatoes\n- Beef\n- Coconut\n- Onions\n");
+  const status = (l: string) => statusOf(pantry, parseIngredient(l)).status;
+  for (const l of ["2 tbsp minced garlic", "garlic powder", "1 tbsp toasted sesame oil", "300 g fresh pasta", "1 tin tomatoes", "500 g minced beef", "50 g grated coconut", "4 spring onions"]) {
+    assert.equal(status(l), "shop", l);
+  }
+  for (const l of ["2 large onions, finely chopped", "3 cloves garlic", "4 garlic cloves, minced", "1 kg beef"]) assert.equal(status(l), "pantry", l);
+});
+
+test("a recipe remembers its own pantry matches", () => {
+  const pantry = parsePantry("## Plenty\n- Garlic\n- Shallots\n\n## Low\n- Onions\n");
+  const minced = parseIngredient("2 tbsp minced garlic");
+  const saved = setMatch(undefined, minced, "Garlic");
+  assert.deepEqual(saved, ["minced garlic = Garlic"]);
+  const status = (line: string, matches: unknown) => statusOf(pantry, applyMatches([parseIngredient(line)], matches)[0]!);
+  assert.equal(status("1 tsp minced garlic", saved).item!.name, "Garlic");
+  assert.equal(status("1 tsp minced garlic", undefined).status, "shop", "other recipes are unaffected");
+  assert.equal(status("2 onions", setMatch(saved, parseIngredient("onions"), "Shallots")).item!.name, "Shallots", "beats matching by name");
+  assert.equal(status("2 onions", ["onions = Leeks"]).item!.name, "Onions", "falls back when the item is gone");
+  assert.deepEqual(setMatch(saved, minced, null), []);
+  assert.equal(setMatch(saved, minced, "Shallots").length, 1);
+  const [line] = buildShopping([{ link: "A", ingredients: applyMatches([minced], ["minced garlic = Onions"]) }], pantry);
+  assert.equal(line!.name, "Onions");
 });

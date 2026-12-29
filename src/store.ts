@@ -4,7 +4,7 @@ import { addProperties, splitFrontmatter } from "./core/frontmatter.ts";
 import type { Ingredient } from "./core/ingredients.ts";
 import { EMPTY_PANTRY, type PantryItem, parsePantry } from "./core/pantry.ts";
 import { EMPTY_PLAN, type Meal, parsePlan } from "./core/plan.ts";
-import { parseRecipe, type RecipeDraft, renderRecipe } from "./core/recipe.ts";
+import { applyMatches, MATCHES, parseRecipe, type RecipeDraft, renderRecipe, setMatch } from "./core/recipe.ts";
 import { buildShopping, parseShopping, type ParsedLine, renderShopping } from "./core/shopping.ts";
 import type { KitchenSettings } from "./settings.ts";
 
@@ -30,16 +30,10 @@ export interface KitchenData {
   meals: PlannedMeal[];
 }
 
-export interface ShoppingState {
-  lines: ParsedLine[];
-  exists: boolean;
-  /** The plan, recipes or pantry changed since the list was written. */
-  stale: boolean;
-}
-
 /** All reading and writing of the Markdown notes that hold Kitchen's data. */
 export class KitchenStore {
   private queue: Promise<unknown> = Promise.resolve();
+  private syncing: Promise<unknown> = Promise.resolve();
   private app: App;
   private settings: () => KitchenSettings;
 
@@ -90,9 +84,10 @@ export class KitchenStore {
     return this.locate({ tab, week })?.path === path ? { tab, week } : null;
   }
 
-  /** The note behind a screen. The plan and pantry are created on first use; a shopping list is only made on request. */
+  /** The note behind a screen. The plan and pantry are created on first use; a shopping list only once dinners are planned. */
   async noteFor(tab: Tab, week: string): Promise<string | null> {
     if (tab === "recipes") return null;
+    if (tab === "shopping") await this.syncShopping();
     const screen: NoteScreen = tab === "shopping" ? { tab, week } : { tab };
     const file = this.locate(screen);
     if (file && this.matches(file, screen)) return file.path;
@@ -110,7 +105,9 @@ export class KitchenStore {
   }
 
   private async readRecipe(file: TFile): Promise<Recipe> {
-    return { file, name: file.basename, ingredients: parseRecipe(await this.app.vault.cachedRead(file)) };
+    const ingredients = parseRecipe(await this.app.vault.cachedRead(file));
+    const matches = this.app.metadataCache.getFileCache(file)?.frontmatter?.[MATCHES];
+    return { file, name: file.basename, ingredients: ingredients && applyMatches(ingredients, matches) };
   }
 
   async load(): Promise<KitchenData> {
@@ -141,18 +138,41 @@ export class KitchenStore {
     return renderShopping(week, buildShopping(planned, data.pantry), data.pantry, existing);
   }
 
-  async loadShopping(data: KitchenData, week: string): Promise<ShoppingState> {
+  /** The week's shopping list, or null if it has none. */
+  async loadShopping(week: string): Promise<ParsedLine[] | null> {
     const text = await this.read({ tab: "shopping", week });
-    return {
-      lines: parseShopping(text ?? ""),
-      exists: text !== null,
-      stale: text !== null && this.render(data, week, text).trim() !== text.trim(),
-    };
+    return text === null ? null : parseShopping(text);
   }
 
-  async updateShopping(week: string): Promise<void> {
-    const data = await this.load();
-    await this.edit({ tab: "shopping", week }, (text) => this.render(data, week, text));
+  /**
+   * Bring shopping lists in line with the plan, pantry and recipes, creating one for each week with
+   * dinners to cook. Past weeks are left as a record. Runs one at a time, so an update based on
+   * older data can never overwrite a newer one.
+   */
+  syncShopping(): Promise<void> {
+    const run = this.syncing.then(async () => {
+      const data = await this.load();
+      const { firstDay } = this.settings();
+      const planned = data.meals.filter((m) => !m.cooked && m.recipe?.ingredients).map((m) => startOfWeek(m.date, firstDay));
+      const listed = this.app.vault.getMarkdownFiles().flatMap((f) => {
+        const { tab, week } = this.screenFor(f.path) ?? {};
+        return tab === "shopping" && week === startOfWeek(week!, firstDay) ? [week!] : [];
+      });
+      const current = this.thisWeek();
+      for (const week of new Set([...planned, ...listed])) {
+        if (week < current) continue;
+        const text = await this.read({ tab: "shopping", week });
+        if (text !== null && this.render(data, week, text).trim() === text.trim()) continue;
+        await this.editShopping(week, (t) => this.render(data, week, t));
+      }
+    });
+    this.syncing = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Whether shopping lists depend on this note: the plan, the pantry, a recipe or anything planned as one. */
+  feedsShopping(path: string): boolean {
+    return this.screenFor(path)?.tab !== "shopping" && path.endsWith(".md");
   }
 
   async editPantry(fn: (text: string) => string) { await this.edit({ tab: "pantry" }, fn); }
@@ -201,6 +221,15 @@ export class KitchenStore {
     const path = normalizePath(`${this.recipesFolder}/${clean}.md`);
     if (this.app.vault.getAbstractFileByPath(path)) throw new Error(`A recipe called "${clean}" already exists.`);
     return this.create(path, renderRecipe(draft));
+  }
+
+  /** Remember, in the recipe's own note, which pantry item one of its ingredients is. Null forgets it. */
+  async matchIngredient(recipe: Recipe, ingredient: Ingredient, item: string | null): Promise<void> {
+    await this.app.fileManager.processFrontMatter(recipe.file, (front) => {
+      const matches = setMatch(front[MATCHES], ingredient, item);
+      if (matches.length) front[MATCHES] = matches;
+      else delete front[MATCHES];
+    });
   }
 
   linkTo(recipe: Recipe): string {

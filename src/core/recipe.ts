@@ -1,4 +1,4 @@
-import { type Ingredient, parseIngredientLine } from "./ingredients.ts";
+import { type Ingredient, nameKey, parseIngredient, parseIngredientLine } from "./ingredients.ts";
 
 export interface RecipeDraft {
   servings: string;
@@ -39,4 +39,31 @@ export function renderRecipe(d: RecipeDraft): string {
     ...(front.length ? ["---", ...front, "---", ""] : []),
     "## Ingredients", "", ...ingredients, "", "## Method", "", ...method, "",
   ].join("\n");
+}
+
+/**
+ * Pantry matches the user made for one recipe, kept in its MATCHES property as a list of
+ * "ingredient = pantry item". They're stored by name, so they survive changes to amounts and order.
+ */
+export const MATCHES = "pantry-matches";
+
+function splitMatch(entry: unknown): { ingredient: string; item: string } | null {
+  const m = /^(.+?)\s+=\s+(.+)$/.exec(String(entry));
+  return m && { ingredient: nameKey(m[1]!), item: m[2]!.trim() };
+}
+
+const entries = (property: unknown): unknown[] => (Array.isArray(property) ? property : property ? [property] : []);
+
+export function applyMatches(ingredients: Ingredient[], property: unknown): Ingredient[] {
+  const matches = new Map(entries(property).map(splitMatch).filter((m) => m !== null).map((m) => [m.ingredient, m.item]));
+  return ingredients.map((i) => {
+    const item = matches.get(i.key);
+    return item ? { ...i, match: parseIngredient(item).key } : i;
+  });
+}
+
+/** The property's new value after matching an ingredient to a pantry item, or forgetting its match (null). */
+export function setMatch(property: unknown, ingredient: Pick<Ingredient, "name" | "key">, item: string | null): string[] {
+  const kept = entries(property).filter((e) => splitMatch(e)?.ingredient !== ingredient.key).map(String);
+  return item ? [...kept, `${ingredient.name} = ${item}`] : kept;
 }

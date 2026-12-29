@@ -28,13 +28,11 @@ export default class KitchenPlugin extends Plugin {
     this.addCommand({ id: "open-pantry", name: "Open pantry", callback: () => void this.open("pantry") });
     this.addCommand({ id: "new-recipe", name: "New recipe", callback: () => this.newRecipe() });
     this.addCommand({
-      id: "make-shopping-list",
-      name: "Make shopping list for the coming week",
+      id: "open-shopping",
+      name: "Open shopping list for the coming week",
       callback: async () => {
-        const week = this.store.nextWeek();
         try {
-          await this.store.updateShopping(week);
-          await this.open("shopping", week);
+          await this.open("shopping");
         } catch (e) {
           notifyError(e);
         }
@@ -48,7 +46,21 @@ export default class KitchenPlugin extends Plugin {
       this.registerEvent(this.app.vault.on("modify", refresh));
       this.registerEvent(this.app.vault.on("delete", refresh));
       this.registerEvent(this.app.vault.on("rename", refresh));
-      this.registerEvent(this.app.metadataCache.on("resolved", refresh));
+
+      // Keep shopping lists up to date. Obsidian fires "resolved" once changed notes are indexed, which
+      // matters because recipes are found through links and Kitchen's notes through their properties.
+      // Edits to a list itself don't count, so it never rearranges while someone is typing in it.
+      let outdated = false;
+      const sync = debounce(() => {
+        if (!outdated) return;
+        outdated = false;
+        this.store.syncShopping().catch((e) => console.error("Kitchen: couldn't update the shopping list", e));
+      }, 200, true);
+      const onChange = (path: string) => { if (this.store.feedsShopping(path)) outdated = true; };
+      this.registerEvent(this.app.metadataCache.on("changed", (f) => onChange(f.path)));
+      this.registerEvent(this.app.vault.on("delete", (f) => { onChange(f.path); sync(); }));
+      this.registerEvent(this.app.vault.on("rename", (f) => { onChange(f.path); sync(); }));
+      this.registerEvent(this.app.metadataCache.on("resolved", () => { refresh(); sync(); }));
       refresh();
       // Convert Kitchen notes that were already open when the plugin loaded.
       for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {

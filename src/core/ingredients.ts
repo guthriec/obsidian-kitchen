@@ -7,6 +7,8 @@ export interface Ingredient {
   name: string;
   /** Normalised name used for matching, e.g. "red onion". */
   key: string;
+  /** Key of the pantry item the user matched this to in the recipe, if any. */
+  match?: string;
 }
 
 /** Units in the same family are added together, using `factor` to reach the family's base unit. */
@@ -32,13 +34,11 @@ for (const unit of COUNT_UNITS) unitByAlias.set(unit, unit).set(pluralUnit(unit)
 for (const a of ["can", "cans"]) unitByAlias.set(a, "tin");
 for (const a of ["pack", "packs", "package", "packages", "pkg"]) unitByAlias.set(a, "packet");
 
-/** Words that describe size or preparation rather than what to buy. */
-const DESCRIPTORS = new Set([
-  "fresh", "freshly", "finely", "roughly", "coarsely", "thinly", "thickly", "lightly", "chopped", "diced", "sliced",
-  "grated", "shredded", "peeled", "crushed", "cubed", "halved", "quartered", "trimmed", "rinsed", "drained", "washed",
-  "melted", "softened", "beaten", "toasted", "large", "small", "medium", "big", "ripe", "skinless", "boneless",
-  "whole", "heaped", "heaping", "level", "generous", "few", "organic",
-]);
+/**
+ * The only words ignored when matching. Kept short on purpose: a missed match can be fixed with one
+ * click, but a wrong one means something doesn't get bought ("toasted sesame oil" isn't "sesame oil").
+ */
+const SIZES = new Set(["small", "medium", "large"]);
 const TINNED = new Set(["tin", "tins", "tinned", "can", "cans", "canned"]);
 
 const NUMBER_WORDS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, half: 0.5 };
@@ -68,16 +68,16 @@ function singular(word: string): string {
   return word.endsWith("s") ? word.slice(0, -1) : word;
 }
 
-const isDescriptor = (word: string) => DESCRIPTORS.has(word.toLowerCase());
+const isSize = (word: string) => SIZES.has(word.toLowerCase());
 
-/** Normalise a name so that "Red onions", "red onion" and "finely chopped red onion" all match. */
+/** Normalise a name so that "Large red onions" and "red onion" match. */
 export function nameKey(name: string): string {
   const words = name
     .normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
     .replace(/\([^)]*\)/g, " ").replace(/['’]/g, "").replace(/[^\p{L}\p{N}%]+/gu, " ")
     .trim().split(" ");
   const tinned = words.length > 1 && words.some((w) => TINNED.has(w));
-  const rest = words.filter((w) => !isDescriptor(w) && !(tinned && TINNED.has(w)));
+  const rest = words.filter((w) => !isSize(w) && !(tinned && TINNED.has(w)));
   const key = (rest.length ? rest : words).map(singular).join(" ");
   return tinned ? `tinned ${key}` : key;
 }
@@ -91,24 +91,21 @@ export function stripMarkdown(s: string): string {
     .trim();
 }
 
-/** Drop preparation notes: "onion, finely diced" → "onion", "skinless, boneless thighs" → "thighs". */
+/** Drop notes after the first comma or dash: "onion, finely diced" → "onion". */
 function cleanName(text: string): string {
-  const segments = text.split(/,(?!\d)|\s[-–—]\s/).map((s) => {
-    const words = s
-      .replace(/\bfreshly ground\b/i, "")
-      .replace(/\s+(?:to taste|to serve|to garnish|as needed|optional|plus extra|for|or)\b.*$/i, "")
-      .trim().split(/\s+/).filter(Boolean);
-    while (words.length && isDescriptor(words[0]!)) words.shift();
-    while (words.length && isDescriptor(words.at(-1)!)) words.pop();
-    return words.join(" ");
-  });
-  return segments.find(Boolean) ?? "";
+  // In "skinless, boneless chicken thighs" the comma doesn't start a note.
+  const [first] = /^(?:skinless|boneless)\s*,/i.test(text) ? [text] : text.split(/,(?!\d)|\s[-–—]\s/);
+  const words = first!
+    .replace(/\s+(?:to taste|to serve|to garnish|as needed|optional|for (?:frying|serving|garnish|dusting|greasing))$/i, "")
+    .trim().split(/\s+/);
+  while (words.length > 1 && isSize(words[0]!)) words.shift();
+  return words.join(" ");
 }
 
 function takeUnit(text: string): { unit: string | null; rest: string } {
   const words = text.split(" ");
   let i = 0;
-  while (i < words.length - 1 && isDescriptor(words[i]!)) i++;
+  while (i < words.length - 1 && isSize(words[i]!)) i++;
   const unit = unitByAlias.get((words[i] ?? "").toLowerCase().replace(/\.$/, "")) ?? null;
   return unit ? { unit, rest: words.slice(i + 1).join(" ").replace(/^of\s+/i, "") } : { unit: null, rest: text };
 }
