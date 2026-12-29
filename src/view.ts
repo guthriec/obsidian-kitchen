@@ -1,13 +1,13 @@
 import { FileView, Keymap, Menu, Notice, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { addDays, formatDate, toIso, weekDates } from "./core/dates.ts";
-import { type Ingredient, parseIngredient } from "./core/ingredients.ts";
+import { formatNumber, type Ingredient, nameKey, parseIngredient } from "./core/ingredients.ts";
 import {
-  findItem, type Level, LEVEL_LABEL, LEVELS, type PantryItem, removeItem, setLevel, type Status, statusOf,
+  addAlias, editItem, findItem, type Level, LEVEL_LABEL, LEVELS, type PantryItem, pantryName, removeAlias, removeItem, setLevel, type Status, statusOf,
 } from "./core/pantry.ts";
-import { addMeal, removeMeal, setCooked } from "./core/plan.ts";
+import { addMeal, removeMeal, setCooked, setScale } from "./core/plan.ts";
 import { addExtra, type ParsedLine, removeLines, type Section, SECTION_TITLE, setChecked } from "./core/shopping.ts";
 import type KitchenPlugin from "./main.ts";
-import { notifyError, PickModal, ReviewModal, segmented } from "./modals.ts";
+import { EditItemModal, notifyError, PantryPickModal, PickModal, ReviewModal, segmented } from "./modals.ts";
 import type { KitchenData, PlannedMeal, Recipe, Tab } from "./store.ts";
 
 export const VIEW_TYPE = "kitchen-view";
@@ -190,7 +190,7 @@ export class KitchenView extends FileView {
       return r.ingredients ? `${r.name} (${n ? `${n} to buy` : "all in pantry"})` : r.name;
     };
     new PickModal(this.app, `Dinner for ${formatDate(date, { weekday: "long" })}`, data.recipes, label, (r) =>
-      this.run(() => this.store.editPlan((t) => addMeal(t, date, this.store.linkTo(r))))).open();
+      this.run(() => this.store.editPlan((t) => addMeal(t, date, this.store.linkTo(r.file))))).open();
   }
 
   private renderMeal(parent: HTMLElement, meal: PlannedMeal, data: KitchenData) {
@@ -210,10 +210,10 @@ export class KitchenView extends FileView {
       const link = head.createEl("a", { cls: "kitchen-meal-name", text: meal.title, href: "#" });
       link.onclick = (e) => { e.preventDefault(); this.openNote(recipe.file.path, e); };
     } else head.createSpan({ cls: "kitchen-meal-name", text: meal.title });
-    this.iconButton(head, "x", `Remove ${meal.title}`, () => this.run(() => this.store.editPlan((t) => removeMeal(t, meal))));
+    this.iconButton(head, "x", `Remove ${meal.title} from ${formatDate(meal.date, { weekday: "long" })}`, () => this.run(() => this.store.editPlan((t) => removeMeal(t, meal))));
 
     if (meal.cooked) return;
-    if (!recipe?.ingredients) {
+    if (!recipe || !meal.ingredients) {
       if (meal.link) {
         card.createDiv({
           cls: "kitchen-muted",
@@ -222,52 +222,88 @@ export class KitchenView extends FileView {
       }
       return;
     }
-    const checked = recipe.ingredients.map((ing) => ({ ing, ...statusOf(data.pantry, ing) }));
+    this.renderScale(card, meal, recipe.servings);
+    this.renderIngredients(card, meal.ingredients, data.pantry);
+  }
+
+  /** The scale factor, stepped by halves, and the servings it makes, which can be typed in directly. */
+  private renderScale(card: HTMLElement, meal: PlannedMeal, servings: number | null) {
+    const row = card.createDiv({ cls: "kitchen-scale" });
+    const id = `${meal.title} on ${formatDate(meal.date, { weekday: "long" })}`;
+    const set = (scale: number) => this.run(async () => {
+      await this.store.editPlan((t) => setScale(t, meal, scale));
+      await this.refresh(); // Straight away, so quick repeated clicks each count.
+    });
+    this.iconButton(row, "minus", `Make less ${id}`, () => set(Math.max(0.5, Math.ceil(meal.scale * 2 - 1.001) / 2)));
+    row.createSpan({ cls: "kitchen-scale-factor", text: `×${formatNumber(meal.scale)}` });
+    this.iconButton(row, "plus", `Make more ${id}`, () => set(Math.floor(meal.scale * 2 + 1.001) / 2));
+    if (!servings) return;
+    const label = row.createEl("label");
+    const input = label.createEl("input", { type: "number", attr: { min: "1", step: "any", "data-focus": `servings-${id}` } });
+    const shown = String(Math.round(servings * meal.scale * 100) / 100);
+    input.value = shown;
+    input.onchange = () => {
+      const n = Number(input.value);
+      if (n > 0) set(n / servings);
+      else input.value = shown;
+    };
+    label.createSpan({ text: shown === "1" ? "serving" : "servings" });
+  }
+
+  /** A recipe's ingredients, split by where they come from. Shared by the plan and the recipes tab. */
+  private renderIngredients(card: HTMLElement, ingredients: Ingredient[], pantry: PantryItem[]) {
+    const checked = ingredients.map((ing) => ({ ing, ...statusOf(pantry, ing) }));
     const shop = checked.filter((c) => c.status === "shop");
     const home = checked.filter((c) => c.status !== "shop");
     for (const [title, group] of [["To buy", shop], ["From the pantry", home]] as const) {
       if (!group.length) continue;
       card.createDiv({ cls: "kitchen-group", text: `${title} (${group.length})` });
-      for (const c of group) this.renderIngredient(card, recipe, c.ing, c.status, c.item, data);
+      for (const c of group) this.renderIngredient(card, c.ing, c.status, pantry);
     }
   }
 
-  private renderIngredient(parent: HTMLElement, recipe: Recipe, ing: Ingredient, status: Status, item: PantryItem | undefined, data: KitchenData) {
+  private renderIngredient(parent: HTMLElement, ing: Ingredient, status: Status, pantry: PantryItem[]) {
     const row = parent.createEl("button", { cls: `kitchen-ingredient is-${status}` });
     setIcon(row.createSpan({ cls: "kitchen-icon" }), STATUS_ICON[status]);
     row.createSpan({ text: ing.raw });
     if (status === "low") row.createSpan({ cls: "kitchen-tag", text: "Low" });
-    row.onclick = (e) => {
-      const menu = new Menu();
-      const name = item?.name ?? ing.name;
-      for (const { value, label } of LEVEL_CHOICES) {
-        // Out and "not in the pantry" mean the same here, so only offer Out for tracked items.
-        if (value === "out" && !item) continue;
-        menu.addItem((i) => i.setTitle(`${item ? "Pantry" : "Add to pantry"}: ${label}`).setChecked(item?.level === value)
-          .onClick(() => this.run(() => this.store.editPantry((t) => setLevel(t, name, value)))));
-      }
-      if (item) {
-        menu.addSeparator();
-        menu.addItem((i) => i.setTitle("Show in pantry").setIcon("package").onClick(() => this.run(() => this.showInPantry(item.key))));
-      }
-      if (data.pantry.length || ing.match) menu.addSeparator();
-      if (data.pantry.length) {
-        menu.addItem((i) => i.setTitle(item ? "Match to a different pantry item…" : "Match to a pantry item…").setIcon("link").onClick(() =>
-          new PickModal(this.app, `In ${recipe.name}, "${ing.name}" is…`, data.pantry, (p) => p.name, (p) =>
-            this.run(() => this.store.matchIngredient(recipe, ing, p.name))).open()));
-      }
-      if (ing.match) {
-        menu.addItem((i) => i.setTitle("Forget this match").setIcon("unlink").onClick(() =>
-          this.run(() => this.store.matchIngredient(recipe, ing, null))));
-      }
-      if (e.detail === 0) {
-        const r = row.getBoundingClientRect(); // Opened from the keyboard, so there is no pointer position.
-        menu.showAtPosition({ x: r.left, y: r.bottom }, row.ownerDocument);
-      } else menu.showAtMouseEvent(e);
-    };
+    row.onclick = (e) => this.ingredientMenu(e, ing.name, pantry);
+  }
+
+  /** Everything that links an ingredient to the pantry. Shared by the plan and the shopping list. */
+  private ingredientMenu(e: MouseEvent, name: string, pantry: PantryItem[]) {
+    const menu = new Menu();
+    const key = nameKey(name);
+    const item = findItem(pantry, key);
+    const edit = (fn: (text: string) => string) => this.run(() => this.store.editPantry(fn));
+    for (const { value, label } of LEVEL_CHOICES) {
+      // Out and "not in the pantry" mean the same here, so only offer Out for tracked items.
+      if (value === "out" && !item) continue;
+      menu.addItem((i) => i.setTitle(`${item ? item.name : `Add "${pantryName(name)}" to pantry`}: ${label}`).setChecked(item?.level === value)
+        .onClick(() => edit((t) => setLevel(t, item?.name ?? name, value))));
+    }
+    menu.addSeparator();
+    if (item) menu.addItem((i) => i.setTitle("Show in pantry").setIcon("package").onClick(() => this.run(() => this.showInPantry(item.key))));
+    // An ingredient with the item's own name needs no match.
+    if (item?.key !== key) {
+      menu.addItem((i) => i.setTitle(item ? "Match to a different pantry item…" : "Match to a pantry item…").setIcon("link").onClick(() =>
+        new PantryPickModal(this.app, `"${name}" is the same as…`, pantry, (picked, isNew) => edit((t) =>
+          addAlias(isNew ? setLevel(t, picked, "plenty") : t, statusKey({ name: picked }), name))).open()));
+    }
+    // The shopping list shows the item's name rather than the recipe's wording, so list all its matches there.
+    const forget = item ? (item.key === key ? item.aliases : [name]) : [];
+    for (const alias of forget) {
+      menu.addItem((i) => i.setTitle(`Forget "${alias}" = ${item!.name}`).setIcon("unlink").onClick(() => edit((t) => removeAlias(t, alias))));
+    }
+    if (e.type === "click" && e.detail === 0) {
+      const el = e.currentTarget as HTMLElement; // Opened from the keyboard, so there is no pointer position.
+      const { left, bottom } = el.getBoundingClientRect();
+      menu.showAtPosition({ x: left, y: bottom }, el.ownerDocument);
+    } else menu.showAtMouseEvent(e);
   }
 
   private async showInPantry(key: string) {
+    this.drafts["pantry"] = ""; // A leftover search could hide the item.
     this.highlight = key; // Kept in a field so that a redraw doesn't drop it.
     await this.show("pantry");
     this.contentEl.querySelector(".kitchen-row.is-highlighted")?.scrollIntoView({ block: "center" });
@@ -281,7 +317,7 @@ export class KitchenView extends FileView {
   /** After cooking, ask what happened to each pantry item the recipe used. */
   private reviewUsed(meal: PlannedMeal, pantry: PantryItem[]) {
     const used = new Map<string, PantryItem>();
-    for (const ing of meal.recipe?.ingredients ?? []) {
+    for (const ing of meal.ingredients ?? []) {
       const { item, status } = statusOf(pantry, ing);
       if (item && status !== "shop") used.set(item.key, item);
     }
@@ -319,20 +355,24 @@ export class KitchenView extends FileView {
       if (!lines.length && section === "low") continue;
       root.createEl("h4", { text: SECTION_TITLE[section] });
       if (!lines.length && section === "buy") root.createEl("p", { cls: "kitchen-muted", text: "Nothing to buy for the planned dinners." });
-      for (const line of lines) this.renderShoppingLine(root, week, line);
+      for (const line of lines) this.renderShoppingLine(root, week, line, data.pantry);
     }
     this.addField(root, "extra", "Add an item", (v) => this.store.editShopping(week, (t) => addExtra(t, v)));
   }
 
-  private renderShoppingLine(root: HTMLElement, week: string, line: ParsedLine) {
-    const row = root.createEl("label", { cls: "kitchen-row" });
+  private renderShoppingLine(root: HTMLElement, week: string, line: ParsedLine, pantry: PantryItem[]) {
+    const row = root.createDiv({ cls: "kitchen-row" });
     row.toggleClass("is-checked", line.checked);
-    const box = row.createEl("input", { type: "checkbox", attr: { "data-focus": `buy-${line.section}-${line.name}` } });
+    const label = row.createEl("label", { cls: "kitchen-row-label" });
+    const box = label.createEl("input", { type: "checkbox", attr: { "data-focus": `buy-${line.section}-${line.name}` } });
     box.checked = line.checked;
     box.onchange = () => this.run(() => this.store.editShopping(week, (t) => setChecked(t, line, box.checked)));
-    row.createSpan({ cls: "kitchen-row-name", text: line.name });
-    row.createSpan({ text: line.amount });
-    row.createSpan({ cls: "kitchen-muted kitchen-row-recipes", text: line.recipes.map((r) => r.split("/").pop()).join(", ") });
+    label.createSpan({ cls: "kitchen-row-name", text: line.name });
+    label.createSpan({ text: line.amount });
+    label.createSpan({ cls: "kitchen-muted kitchen-row-recipes", text: line.recipes.map((r) => r.split("/").pop()).join(", ") });
+    const open = (e: MouseEvent) => { e.preventDefault(); this.ingredientMenu(e, line.name, pantry); };
+    this.iconButton(row, "more-vertical", `Pantry options for ${line.name}`, open);
+    row.oncontextmenu = open;
   }
 
   private putAway(week: string, lines: ParsedLine[], pantry: PantryItem[]) {
@@ -360,25 +400,58 @@ export class KitchenView extends FileView {
   // ---- Pantry ----
 
   private renderPantry(root: HTMLElement, data: KitchenData) {
-    const bar = root.createDiv({ cls: "kitchen-bar" });
-    this.addField(bar, "pantry", "Add a pantry item", (v) => {
-      const existing = findItem(data.pantry, statusKey({ name: v }));
-      if (existing) new Notice(`${existing.name} is already in your pantry. Set to Plenty.`);
-      return this.store.editPantry((t) => setLevel(t, v, "plenty"));
-    });
-    if (!data.pantry.length) {
-      root.createDiv({ cls: "kitchen-empty" }).createEl("p", { text: "Your pantry is empty. Add what you keep at home, such as rice, olive oil or eggs." });
+    const form = root.createEl("form", { cls: "kitchen-bar" });
+    const label = "Search or add an item";
+    const input = form.createEl("input", { type: "search", placeholder: label, attr: { "aria-label": label, "data-focus": "pantry" } });
+    input.value = this.drafts["pantry"] ?? "";
+    const add = form.createEl("button", { type: "submit", cls: "mod-cta" });
+    const list = root.createDiv();
+
+    const typed = () => {
+      const text = input.value.trim();
+      return { text, key: statusKey({ name: text }), existing: text ? findItem(data.pantry, statusKey({ name: text })) : undefined };
+    };
+    const draw = () => {
+      const { text, existing } = typed();
+      add.toggle(!!text && !existing);
+      add.setText(`Add "${pantryName(text)}"`); // Shows exactly what will be saved.
+      const query = text.toLowerCase();
+      list.empty();
+      this.renderPantryItems(list, data.pantry.filter((i) =>
+        i === existing || [i.name, ...i.aliases].some((n) => n.toLowerCase().includes(query))), !!data.pantry.length);
+    };
+    input.oninput = () => { this.drafts["pantry"] = input.value; draw(); };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const { text, key, existing } = typed();
+      if (!text || existing) return; // An existing item is already showing in the list below.
+      this.drafts["pantry"] = input.value = "";
+      this.run(async () => {
+        await this.store.editPantry((t) => setLevel(t, text, "plenty"));
+        await this.showInPantry(key);
+      });
+    };
+    draw();
+  }
+
+  private renderPantryItems(root: HTMLElement, shown: PantryItem[], hasItems: boolean) {
+    if (!shown.length) {
+      root.createDiv({ cls: "kitchen-empty" }).createEl("p", {
+        text: hasItems ? "Not in your pantry yet." : "Your pantry is empty. Add what you keep at home, such as rice, olive oil or eggs.",
+      });
     }
     for (const level of LEVELS) {
-      const items = data.pantry.filter((i) => i.level === level).sort((a, b) => a.name.localeCompare(b.name));
+      const items = shown.filter((i) => i.level === level).sort((a, b) => a.name.localeCompare(b.name));
       if (!items.length) continue;
       root.createEl("h4", { text: `${LEVEL_LABEL[level]} (${items.length})` });
       for (const item of items) {
         const row = root.createDiv({ cls: "kitchen-row" });
         row.toggleClass("is-highlighted", item.key === this.highlight);
         const name = row.createDiv({ cls: "kitchen-row-name", text: item.name });
-        if (item.aliases.length) name.createDiv({ cls: "kitchen-muted", text: `Also: ${item.aliases.join(", ")}` });
+        if (item.aliases.length) name.createDiv({ cls: "kitchen-muted", text: `Also matches: ${item.aliases.join(", ")}` });
         segmented(row, item.name, LEVEL_CHOICES, item.level, (v) => this.run(() => this.store.editPantry((t) => setLevel(t, item.name, v))));
+        this.iconButton(row, "pencil", `Edit ${item.name}`, () =>
+          new EditItemModal(this.app, item, (n, aliases) => this.store.editPantry((t) => editItem(t, item.key, n, aliases))).open());
         this.iconButton(row, "trash-2", `Remove ${item.name}`, () => this.run(() => this.store.editPantry((t) => removeItem(t, item.key))));
       }
     }
@@ -400,12 +473,15 @@ export class KitchenView extends FileView {
       if (!hits.length) {
         list.createDiv({ cls: "kitchen-empty" }).createEl("p", { text: query ? "No recipes match." : `No recipes yet. Save one here, or put notes in "${this.store.recipesFolder}".` });
       }
+      const grid = list.createDiv({ cls: "kitchen-week" });
       for (const r of hits) {
-        const row = list.createDiv({ cls: "kitchen-row" });
-        const link = row.createEl("a", { cls: "kitchen-row-name", text: r.name, href: "#" });
+        const card = grid.createDiv({ cls: "kitchen-meal" });
+        const head = card.createDiv({ cls: "kitchen-meal-head" });
+        const link = head.createEl("a", { cls: "kitchen-meal-name", text: r.name, href: "#" });
         link.onclick = (e) => { e.preventDefault(); this.openNote(r.file.path, e); };
-        const n = this.count(r, data.pantry);
-        row.createSpan({ cls: "kitchen-muted", text: !r.ingredients ? "No Ingredients heading" : n ? `${n} of ${r.ingredients.length} to buy` : "All in pantry" });
+        this.iconButton(head, "calendar-plus", `Add ${r.name} to a day`, () => void this.plugin.planRecipe(r.file));
+        if (r.ingredients) this.renderIngredients(card, r.ingredients, data.pantry);
+        else card.createDiv({ cls: "kitchen-muted", text: "Add an Ingredients heading to this recipe to check it against the pantry." });
       }
     };
     search.oninput = () => { this.drafts["search"] = search.value; draw(); };

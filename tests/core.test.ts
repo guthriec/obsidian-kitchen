@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addDays, startOfWeek, weekDates } from "../src/core/dates.ts";
 import { addProperties, splitFrontmatter } from "../src/core/frontmatter.ts";
-import { nameKey, parseIngredient, parseIngredientLine, totalAmount } from "../src/core/ingredients.ts";
-import { EMPTY_PANTRY, findItem, parsePantry, removeItem, setLevel, statusOf } from "../src/core/pantry.ts";
-import { addMeal, EMPTY_PLAN, parsePlan, removeMeal, setCooked } from "../src/core/plan.ts";
-import { applyMatches, parseRecipe, renderRecipe, setMatch } from "../src/core/recipe.ts";
+import { covers, nameKey, parseIngredient, parseIngredientLine, scaleIngredient, totalAmount } from "../src/core/ingredients.ts";
+import { addAlias, editItem, EMPTY_PANTRY, findItem, pantryName, parsePantry, removeAlias, removeItem, setLevel, statusOf } from "../src/core/pantry.ts";
+import { addMeal, EMPTY_PLAN, parsePlan, removeMeal, setCooked, setScale } from "../src/core/plan.ts";
+import { parseRecipe, parseServings, renderRecipe } from "../src/core/recipe.ts";
 import { addExtra, buildShopping, parseShopping, removeLines, renderShopping, setChecked } from "../src/core/shopping.ts";
 
 test("weeks start on the configured day and cross year ends", () => {
@@ -182,18 +182,99 @@ test("matching by name is strict", () => {
   for (const l of ["2 large onions, finely chopped", "3 cloves garlic", "4 garlic cloves, minced", "1 kg beef"]) assert.equal(status(l), "pantry", l);
 });
 
-test("a recipe remembers its own pantry matches", () => {
-  const pantry = parsePantry("## Plenty\n- Garlic\n- Shallots\n\n## Low\n- Onions\n");
-  const minced = parseIngredient("2 tbsp minced garlic");
-  const saved = setMatch(undefined, minced, "Garlic");
-  assert.deepEqual(saved, ["minced garlic = Garlic"]);
-  const status = (line: string, matches: unknown) => statusOf(pantry, applyMatches([parseIngredient(line)], matches)[0]!);
-  assert.equal(status("1 tsp minced garlic", saved).item!.name, "Garlic");
-  assert.equal(status("1 tsp minced garlic", undefined).status, "shop", "other recipes are unaffected");
-  assert.equal(status("2 onions", setMatch(saved, parseIngredient("onions"), "Shallots")).item!.name, "Shallots", "beats matching by name");
-  assert.equal(status("2 onions", ["onions = Leeks"]).item!.name, "Onions", "falls back when the item is gone");
-  assert.deepEqual(setMatch(saved, minced, null), []);
-  assert.equal(setMatch(saved, minced, "Shallots").length, 1);
-  const [line] = buildShopping([{ link: "A", ingredients: applyMatches([minced], ["minced garlic = Onions"]) }], pantry);
-  assert.equal(line!.name, "Onions");
+test("matches apply to every recipe and can be moved or forgotten", () => {
+  const start = "## Plenty\n\n- Garlic\n- Shallots\n";
+  const nameFor = (md: string, l: string) => statusOf(parsePantry(md), parseIngredient(l)).item?.name;
+  const one = addAlias(start, "garlic", "minced garlic");
+  assert.match(one, /- Garlic \(aka minced garlic\)\n/);
+  assert.equal(nameFor(one, "2 tbsp minced garlic"), "Garlic");
+  const two = addAlias(one, "garlic", "skinless, boneless bulbs");
+  assert.equal(nameFor(two, "skinless, boneless bulbs"), "Garlic");
+  const moved = addAlias(two, "shallot", "minced garlic");
+  assert.equal(nameFor(moved, "minced garlic"), "Shallots");
+  assert.match(moved, /- Garlic \(aka skinless boneless bulbs\)\n/);
+  assert.equal(removeAlias(removeAlias(moved, "Minced garlic"), "skinless boneless bulbs"), start);
+  assert.equal(addAlias(start, "garlic", "Garlic"), start);
+  assert.equal(nameFor(setLevel(one, "Garlic", "out"), "minced garlic"), "Garlic", "matches survive level changes");
+});
+
+test("shopping: a tick carries over when its item is matched to the pantry", () => {
+  const before = parsePantry("## Low\n- Garlic\n");
+  const after = parsePantry("## Low\n- Garlic (aka minced garlic)\n");
+  const plan = [recipe("A", "2 tbsp minced garlic")];
+  let md = renderShopping("2027-01-04", buildShopping(plan, before), before);
+  md = setChecked(md, parseShopping(md).find((l) => l.name === "Minced garlic")!, true);
+  const lines = parseShopping(renderShopping("2027-01-04", buildShopping(plan, after), after, md));
+  assert.deepEqual(lines.map((l) => [l.name, l.checked]), [["Garlic", true]]);
+});
+
+test("pantry: items are saved under the stripped name shown in the preview", () => {
+  assert.equal(pantryName("2 large onions, finely diced"), "Onions");
+  assert.equal(pantryName("400g tin chickpeas"), "Tinned chickpeas");
+  assert.match(setLevel(EMPTY_PANTRY, "2 large onions, finely diced", "plenty"), /## Plenty\n\n- Onions\n/);
+});
+
+for (const [line, factor, want] of [
+  ["2 onions, finely chopped", 1.5, "3 onions, finely chopped"],
+  ["400g spaghetti", 2, "800g spaghetti"],
+  ["1½ cups flour", 2, "3 cups flour"],
+  ["1 tin chopped tomatoes", 2, "2 tins chopped tomatoes"],
+  ["2 cans beans", 0.5, "1 can beans"],
+  ["1 bunch coriander", 3, "3 bunches coriander"],
+  ["2-3 cloves garlic", 2, "4-6 cloves garlic"],
+  ["2 x 400g tins chickpeas, drained", 1.5, "3 x 400g tins chickpeas, drained"],
+  ["400g tin chopped tomatoes", 2, "2 x 400g tin chopped tomatoes"],
+  ["2 (14-ounce) cans chickpeas", 2, "4 (14-ounce) cans chickpeas"],
+  ["1 whole chicken (about 1.6 kg)", 0.5, "½ whole chicken (about 1.6 kg)"],
+  ["half a lemon", 2, "1 lemon"],
+  ["Salt to taste", 3, "Salt to taste"],
+] as const) {
+  test(`scales "${line}" by ${factor}`, () => {
+    const before = parseIngredient(line);
+    const after = scaleIngredient(before, factor);
+    assert.equal(after.raw, want);
+    assert.equal(after.key, before.key);
+    if (before.qty !== null) assert.equal(after.qty, before.qty * factor);
+  });
+}
+
+test("plan: scale is written after the link and read back", () => {
+  let md = addMeal(EMPTY_PLAN, "2027-01-04", "Chilli");
+  const set = (n: number) => { md = setScale(md, parsePlan(md)[0]!, n); return parsePlan(md)[0]!; };
+  assert.equal(parsePlan(md)[0]!.scale, 1);
+  assert.equal(set(1.5).scale, 1.5);
+  assert.match(md, /- \[ \] \[\[Chilli\]\] ×1\.5\n/);
+  assert.equal(set(7 / 6).scale, 1.1667);
+  assert.equal(setCooked(md, parsePlan(md)[0]!, true).includes("[x] [[Chilli]] ×1.1667"), true);
+  set(1);
+  assert.match(md, /\[\[Chilli\]\]\n/);
+  assert.equal(parsePlan("## 2027-01-04\n- [[Chilli]] x 1/2")[0]!.scale, 0.5);
+  assert.equal(parsePlan("## 2027-01-04\n- [[Chilli]] x0")[0]!.scale, 1);
+});
+
+test("servings are read from numbers and text", () => {
+  assert.deepEqual([4, "6", "4 servings", "Serves 4-6", "", undefined, 0].map(parseServings), [4, 6, 4, 4, null, null, null]);
+});
+
+test("shopping: scaling down keeps a tick, scaling up clears it", () => {
+  assert.equal(covers("1⅓ kg + 1 tin", "900 g"), true);
+  assert.equal(covers("900 g", "1 kg"), false);
+  assert.equal(covers("2 tins", "2 tins + 100 g"), false);
+  const ings = ["2 leeks", "1 kg flour"].map(parseIngredient);
+  const at = (f: number) => buildShopping([{ link: "A", ingredients: ings.map((i) => scaleIngredient(i, f)) }], []);
+  let md = renderShopping("2027-01-04", at(1), []);
+  for (const l of parseShopping(md)) md = setChecked(md, l, true);
+  const ticks = (f: number) => parseShopping(renderShopping("2027-01-04", at(f), [], md)).map((l) => l.checked);
+  assert.deepEqual(ticks(0.5), [true, true]);
+  assert.deepEqual(ticks(1.5), [false, false]);
+});
+
+test("pantry: an item's name and other names can be edited", () => {
+  const md = "Notes\n\n## Plenty\n\n- Rice (aka basmati rice)\n- Garlic (aka minced garlic)\n";
+  assert.match(editItem(md, "rice", "White rice", ["rice", " basmati rice ", "", "Basmati Rice"]), /^Notes\n\n## Plenty\n\n- White rice \(aka rice, Basmati Rice\)\n- Garlic/);
+  assert.match(editItem(md, "rice", "Rice", []), /- Rice\n/);
+  assert.match(editItem(md, "rice", "Rice", ["minced garlic"]), /- Rice \(aka minced garlic\)\n- Garlic\n/);
+  assert.throws(() => editItem(md, "rice", "Garlic", []), /already its own/);
+  assert.throws(() => editItem(md, "rice", "Rice", ["garlic"]), /already its own/);
+  assert.throws(() => editItem(md, "rice", " ", []), /Give the item a name/);
 });

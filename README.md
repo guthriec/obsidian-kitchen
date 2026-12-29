@@ -17,15 +17,15 @@ To use it in your own vault, copy the contents of `dist/` to `<vault>/.obsidian/
 
 ## How it works
 
-Notes with a `kitchen` property open as interactive screens, however you get to them. Kitchen creates them for you, and you can move or rename them freely. To edit the Markdown instead, use the pencil button at the top right; **Open in Kitchen** in the note's **⋮** menu switches back. In a new vault, run **Kitchen: Plan dinners** from the command palette once to create the notes.
+Notes with a `kitchen` property open as interactive screens, however you get to them. Kitchen creates them for you, and you can move or rename them freely. To edit the Markdown instead, use the pencil button at the top right; **Open in Kitchen** in the note's **⋯** menu switches back. In a new vault, run **Kitchen: Plan dinners** from the command palette once to create the notes.
 
 **Recipes** are the notes in `Recipes/`. Kitchen reads the list under the `Ingredients` heading, amount first (`400 g spaghetti`). Subheadings such as "For the sauce" are fine.
 
-**Plan** shows one calendar week, opening on the coming one. Add any number of recipes to each day. Every recipe lists what to buy and what comes from the pantry.
+**Plan** shows one calendar week, opening on the coming one. Add any number of recipes to each day. Every recipe lists what to buy and what comes from the pantry. Scale a dinner with − and +, or type the servings you want; its ingredients and the shopping list follow. Servings come from the recipe's `servings` property. You can also start from a recipe: the calendar button on its card in the Recipes tab, or at the top of its note, adds it to a day.
 
 **Pantry** items are Plenty, Low or Out. Plenty and Low count as available; Out or untracked means a shop. Each recipe is checked on its own, so two dinners can rely on the same item.
 
-Matching is deliberately strict: Kitchen ignores amounts, plurals, sizes (small, medium, large) and anything after a comma, and otherwise the names must be the same. When a recipe words something differently, click the ingredient and choose **Match to a pantry item…**. The match is remembered for that recipe, in its `pantry-matches` property. To make another name count in every recipe, add it to the pantry note: `- Rice (aka basmati rice)`. For ingredients the pantry tracks, **Show in pantry** in the same menu jumps to the entry.
+Matching is deliberately strict: Kitchen ignores amounts, plurals, sizes (small, medium, large) and anything after a comma, and otherwise the names must be the same. When a recipe words something differently, click the ingredient and choose **Match to a pantry item…**. If the pantry doesn't have it yet, type a name there to add it. The match then counts in every recipe. It is kept in the pantry note, as in `- Rice (aka basmati rice)`, and the pencil button in the Pantry tab lets you change an item's name and its other names. For ingredients the pantry tracks, **Show in pantry** in the same menu jumps to the entry. The shopping list has the same menu: use the **⋯** button or right-click an item.
 
 **Shopping** combines the amounts for the week's uncooked dinners and also lists everything running low. It updates itself whenever the plan, pantry or a recipe changes, keeping your ticks and anything under Extras. Lists for past weeks are left alone. A tick is cleared if the plan now needs more than you bought.
 
@@ -45,7 +45,7 @@ The template is selected automatically on recipe pages. Recipes whose method is 
 
 | Properties | Default location | Format |
 | --- | --- | --- |
-| `kitchen: plan` | `Kitchen/Meal Plan.md` | `## 2027-01-04 Monday`, then `- [ ] [[Recipe]]`. `[x]` means cooked. |
+| `kitchen: plan` | `Kitchen/Meal Plan.md` | `## 2027-01-04 Monday`, then `- [ ] [[Recipe]]`. `[x]` means cooked, and `×1.5` after the link scales the recipe. |
 | `kitchen: pantry` | `Kitchen/Pantry.md` | Items under `## Plenty`, `## Low` and `## Out`. `- Rice (aka basmati rice)` adds another name. |
 | `kitchen: shopping` and `week: 2027-01-04` | `Kitchen/Shopping/Week of 2027-01-04.md` | A checklist you can also use on your phone. |
 

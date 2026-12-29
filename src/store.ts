@@ -1,10 +1,10 @@
 import { type App, normalizePath, type TFile, TFolder } from "obsidian";
 import { addDays, startOfWeek, toIso } from "./core/dates.ts";
 import { addProperties, splitFrontmatter } from "./core/frontmatter.ts";
-import type { Ingredient } from "./core/ingredients.ts";
+import { type Ingredient, scaleIngredient } from "./core/ingredients.ts";
 import { EMPTY_PANTRY, type PantryItem, parsePantry } from "./core/pantry.ts";
 import { EMPTY_PLAN, type Meal, parsePlan } from "./core/plan.ts";
-import { applyMatches, MATCHES, parseRecipe, type RecipeDraft, renderRecipe, setMatch } from "./core/recipe.ts";
+import { parseRecipe, parseServings, type RecipeDraft, renderRecipe } from "./core/recipe.ts";
 import { buildShopping, parseShopping, type ParsedLine, renderShopping } from "./core/shopping.ts";
 import type { KitchenSettings } from "./settings.ts";
 
@@ -20,9 +20,14 @@ export interface Recipe {
   name: string;
   /** null when the note has no Ingredients heading. */
   ingredients: Ingredient[] | null;
+  servings: number | null;
 }
 
-export interface PlannedMeal extends Meal { recipe: Recipe | null }
+export interface PlannedMeal extends Meal {
+  recipe: Recipe | null;
+  /** The recipe's ingredients, scaled for this meal. */
+  ingredients: Ingredient[] | null;
+}
 
 export interface KitchenData {
   recipes: Recipe[];
@@ -105,9 +110,8 @@ export class KitchenStore {
   }
 
   private async readRecipe(file: TFile): Promise<Recipe> {
-    const ingredients = parseRecipe(await this.app.vault.cachedRead(file));
-    const matches = this.app.metadataCache.getFileCache(file)?.frontmatter?.[MATCHES];
-    return { file, name: file.basename, ingredients: ingredients && applyMatches(ingredients, matches) };
+    const servings = parseServings(this.app.metadataCache.getFileCache(file)?.frontmatter?.servings);
+    return { file, name: file.basename, ingredients: parseRecipe(await this.app.vault.cachedRead(file)), servings };
   }
 
   async load(): Promise<KitchenData> {
@@ -125,7 +129,7 @@ export class KitchenStore {
       const file = meal.link ? this.app.metadataCache.getFirstLinkpathDest(meal.link, planPath) : null;
       // A linked note outside the recipes folder still works as a recipe.
       const recipe = file ? (byPath.get(file.path) ?? await this.readRecipe(file)) : null;
-      return { ...meal, recipe };
+      return { ...meal, recipe, ingredients: recipe?.ingredients?.map((i) => scaleIngredient(i, meal.scale)) ?? null };
     }));
     return { recipes, pantry: parsePantry(pantry ?? ""), meals };
   }
@@ -134,7 +138,7 @@ export class KitchenStore {
     const end = addDays(week, 7);
     const planned = data.meals
       .filter((m) => m.date >= week && m.date < end && !m.cooked)
-      .flatMap((m) => (m.recipe?.ingredients ? [{ link: m.link!, ingredients: m.recipe.ingredients }] : []));
+      .flatMap((m) => (m.ingredients ? [{ link: m.link!, ingredients: m.ingredients }] : []));
     return renderShopping(week, buildShopping(planned, data.pantry), data.pantry, existing);
   }
 
@@ -153,7 +157,7 @@ export class KitchenStore {
     const run = this.syncing.then(async () => {
       const data = await this.load();
       const { firstDay } = this.settings();
-      const planned = data.meals.filter((m) => !m.cooked && m.recipe?.ingredients).map((m) => startOfWeek(m.date, firstDay));
+      const planned = data.meals.filter((m) => !m.cooked && m.ingredients).map((m) => startOfWeek(m.date, firstDay));
       const listed = this.app.vault.getMarkdownFiles().flatMap((f) => {
         const { tab, week } = this.screenFor(f.path) ?? {};
         return tab === "shopping" && week === startOfWeek(week!, firstDay) ? [week!] : [];
@@ -223,16 +227,11 @@ export class KitchenStore {
     return this.create(path, renderRecipe(draft));
   }
 
-  /** Remember, in the recipe's own note, which pantry item one of its ingredients is. Null forgets it. */
-  async matchIngredient(recipe: Recipe, ingredient: Ingredient, item: string | null): Promise<void> {
-    await this.app.fileManager.processFrontMatter(recipe.file, (front) => {
-      const matches = setMatch(front[MATCHES], ingredient, item);
-      if (matches.length) front[MATCHES] = matches;
-      else delete front[MATCHES];
-    });
+  isRecipe(file: TFile): boolean {
+    return file.extension === "md" && (this.recipesFolder === "/" || file.path.startsWith(`${this.recipesFolder}/`));
   }
 
-  linkTo(recipe: Recipe): string {
-    return this.app.metadataCache.fileToLinktext(recipe.file, this.planPath);
+  linkTo(file: TFile): string {
+    return this.app.metadataCache.fileToLinktext(file, this.planPath);
   }
 }

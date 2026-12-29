@@ -1,6 +1,6 @@
 .kitchen { container-type: inline-size; }
 .kitchen h3, .kitchen h4 { margin: 0; }
-.kitchen > h4 { margin: var(--size-4-5) 0 var(--size-4-1); }
+.kitchen h4:not(.kitchen-day h4) { margin: var(--size-4-5) 0 var(--size-4-1); }
 .kitchen-muted { color: var(--text-muted); font-size: var(--font-ui-smaller); }
 .kitchen-spacer { flex: 1; }
 .kitchen-empty { padding: var(--size-4-8) 0; text-align: center; color: var(--text-muted); }
@@ -25,6 +25,11 @@
 .kitchen-meal-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: var(--font-semibold); color: var(--text-normal); text-decoration: none; }
 a.kitchen-meal-name:hover, a.kitchen-row-name:hover { text-decoration: underline; }
 .is-cooked .kitchen-meal-name { color: var(--text-muted); text-decoration: line-through; }
+.kitchen-scale { display: flex; align-items: center; gap: var(--size-2-1); margin-top: var(--size-2-2); font-size: var(--font-ui-small); color: var(--text-muted); }
+.kitchen-scale .clickable-icon { padding: var(--size-2-1); --icon-size: 14px; }
+.kitchen-scale-factor { min-width: 2.5em; text-align: center; color: var(--text-normal); font-variant-numeric: tabular-nums; }
+.kitchen-scale label { display: flex; align-items: center; gap: var(--size-2-2); margin-left: auto; }
+.kitchen-scale input { width: 3.75em; height: 24px; text-align: right; }
 .kitchen-group { margin: var(--size-4-2) 0 var(--size-2-1); font-size: var(--font-ui-smaller); color: var(--text-muted); }
 .kitchen button.kitchen-ingredient { display: flex; align-items: flex-start; justify-content: flex-start; gap: var(--size-4-2); width: 100%; height: auto; padding: 3px var(--size-2-2); background: none; box-shadow: none; text-align: left; white-space: normal; font-size: var(--font-ui-small); line-height: 1.35; }
 .kitchen button.kitchen-ingredient:hover { background: var(--background-modifier-hover); }
@@ -40,7 +45,8 @@ a.kitchen-meal-name:hover, a.kitchen-row-name:hover { text-decoration: underline
 .kitchen-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--size-2-2) var(--size-4-3); padding: var(--size-4-2) 0; border-bottom: 1px solid var(--background-modifier-border); }
 .kitchen-row { transition: background-color 0.4s; }
 .kitchen-row.is-highlighted { background: color-mix(in srgb, var(--interactive-accent) 30%, transparent); }
-.kitchen-row > input { margin: 0; }
+.kitchen-row-label { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: var(--size-2-2) var(--size-4-3); }
+.kitchen-row-label > input { margin: 0; }
 .kitchen-row-name { flex: 1; min-width: 120px; overflow-wrap: anywhere; color: var(--text-normal); text-decoration: none; }
 .kitchen-row-recipes { width: 40%; text-align: right; }
 .kitchen-row.is-checked .kitchen-row-name { color: var(--text-muted); text-decoration: line-through; }

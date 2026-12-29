@@ -1,5 +1,7 @@
-import { debounce, Notice, Plugin, type ViewState, WorkspaceLeaf } from "obsidian";
-import { NewRecipeModal, notifyError } from "./modals.ts";
+import { debounce, MarkdownView, Notice, Plugin, TFile, type ViewState, WorkspaceLeaf } from "obsidian";
+import { addDays, formatDate, toIso } from "./core/dates.ts";
+import { addMeal } from "./core/plan.ts";
+import { NewRecipeModal, notifyError, PickModal } from "./modals.ts";
 import { DEFAULT_SETTINGS, type KitchenSettings, KitchenSettingTab } from "./settings.ts";
 import { KitchenStore, type Tab } from "./store.ts";
 import { KitchenView, VIEW_TYPE } from "./view.ts";
@@ -9,6 +11,8 @@ export default class KitchenPlugin extends Plugin {
   store!: KitchenStore;
   /** Panes where the user chose to edit a Kitchen note as Markdown, and which note. */
   private asMarkdown = new WeakMap<WorkspaceLeaf, string>();
+  /** "Add to a day" buttons shown in the header of open recipe notes. */
+  private planButtons = new Map<MarkdownView, HTMLElement>();
 
   async onload() {
     this.settings = { ...DEFAULT_SETTINGS, ...(await this.loadData()) };
@@ -17,6 +21,9 @@ export default class KitchenPlugin extends Plugin {
     this.addSettingTab(new KitchenSettingTab(this.app, this));
     this.openNotesInKitchen();
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file, _source, leaf) => {
+      if (file instanceof TFile && this.store.isRecipe(file)) {
+        menu.addItem((i) => i.setTitle("Add to a day…").setIcon("calendar-plus").setSection("action").onClick(() => void this.planRecipe(file)));
+      }
       if (!leaf || leaf.view.getViewType() !== "markdown" || !this.store.screenFor(file.path)) return;
       menu.addItem((i) => i.setTitle("Open in Kitchen").setIcon("chef-hat").setSection("pane").onClick(() => {
         this.asMarkdown.delete(leaf);
@@ -26,6 +33,16 @@ export default class KitchenPlugin extends Plugin {
 
     this.addCommand({ id: "open-plan", name: "Plan dinners", callback: () => void this.open("plan") });
     this.addCommand({ id: "open-pantry", name: "Open pantry", callback: () => void this.open("pantry") });
+    this.addCommand({
+      id: "plan-recipe",
+      name: "Add this recipe to a day",
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        if (!file || !this.store.isRecipe(file)) return false;
+        if (!checking) void this.planRecipe(file);
+        return true;
+      },
+    });
     this.addCommand({ id: "new-recipe", name: "New recipe", callback: () => this.newRecipe() });
     this.addCommand({
       id: "open-shopping",
@@ -40,6 +57,9 @@ export default class KitchenPlugin extends Plugin {
     });
 
     const refresh = debounce(() => this.views().forEach((v) => void v.refresh()), 50);
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.updatePlanButtons()));
+    this.registerEvent(this.app.workspace.on("file-open", () => this.updatePlanButtons()));
+    this.register(() => this.planButtons.forEach((b) => b.remove()));
     // Wait for the layout so that loading the vault doesn't fire "create" for every note.
     this.app.workspace.onLayoutReady(() => {
       this.registerEvent(this.app.vault.on("create", refresh));
@@ -62,6 +82,7 @@ export default class KitchenPlugin extends Plugin {
       this.registerEvent(this.app.vault.on("rename", (f) => { onChange(f.path); sync(); }));
       this.registerEvent(this.app.metadataCache.on("resolved", () => { refresh(); sync(); }));
       refresh();
+      this.updatePlanButtons();
       // Convert Kitchen notes that were already open when the plugin loaded.
       for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
         const state = leaf.getViewState();
@@ -116,6 +137,40 @@ export default class KitchenPlugin extends Plugin {
     const leaf = workspace.getLeavesOfType(VIEW_TYPE)[0] ?? workspace.getLeaf("tab");
     await this.show(leaf, tab, week);
     await workspace.revealLeaf(leaf);
+  }
+
+  /** A pane keeps its header buttons when it moves to another note, so add or remove ours to suit. */
+  private updatePlanButtons() {
+    const views = this.app.workspace.getLeavesOfType("markdown").map((l) => l.view).filter((v) => v instanceof MarkdownView);
+    for (const [view, button] of this.planButtons) {
+      if (views.includes(view) && view.file && this.store.isRecipe(view.file)) continue;
+      button.remove();
+      this.planButtons.delete(view);
+    }
+    for (const view of views) {
+      if (this.planButtons.has(view) || !view.file || !this.store.isRecipe(view.file)) continue;
+      this.planButtons.set(view, view.addAction("calendar-plus", "Add to a day", () => {
+        if (view.file) void this.planRecipe(view.file);
+      }));
+    }
+  }
+
+  /** Ask which day to cook a recipe, from today to the end of the coming week. */
+  async planRecipe(file: TFile) {
+    const { meals } = await this.store.load();
+    const today = toIso(new Date());
+    const end = addDays(this.store.nextWeek(), 7);
+    const days: string[] = [];
+    for (let day = today; day < end; day = addDays(day, 1)) days.push(day);
+    const name = (day: string) => formatDate(day, { weekday: "long", day: "numeric", month: "short" });
+    const label = (day: string) => {
+      const planned = meals.filter((m) => m.date === day).map((m) => m.title).join(", ");
+      return `${name(day)}${day === today ? " (today)" : ""}${planned ? ` · ${planned}` : ""}`;
+    };
+    new PickModal(this.app, `Cook ${file.basename} on…`, days, label, (day) => {
+      this.store.editPlan((t) => addMeal(t, day, this.store.linkTo(file)))
+        .then(() => new Notice(`Added ${file.basename} to ${name(day)}.`), notifyError);
+    }).open();
   }
 
   newRecipe() {

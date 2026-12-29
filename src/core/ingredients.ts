@@ -7,8 +7,6 @@ export interface Ingredient {
   name: string;
   /** Normalised name used for matching, e.g. "red onion". */
   key: string;
-  /** Key of the pantry item the user matched this to in the recipe, if any. */
-  match?: string;
 }
 
 /** Units in the same family are added together, using `factor` to reach the family's base unit. */
@@ -52,7 +50,8 @@ const IRREGULAR: Record<string, string> = {
 const NUM = String.raw`(?:\d+\s+\d+/\d+|\d+/\d+|\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?)`;
 const QTY = new RegExp(String.raw`^(${NUM})(?:\s*(?:-|–|to|or)\s*(${NUM}))?\s*`, "i");
 
-function toNumber(s: string): number {
+/** Read a number such as "2", "1.5", "1,000", "1/2" or "1 1/2". */
+export function toNumber(s: string): number {
   if (/^\d{1,3}(,\d{3})+$/.test(s)) return Number(s.replaceAll(",", ""));
   return s.split(/\s+/).reduce((sum, part) => {
     const [a, b] = part.split("/");
@@ -110,13 +109,12 @@ function takeUnit(text: string): { unit: string | null; rest: string } {
   return unit ? { unit, rest: words.slice(i + 1).join(" ").replace(/^of\s+/i, "") } : { unit: null, rest: text };
 }
 
+const plainFractions = (text: string) =>
+  text.replace(/[½¼¾⅓⅔⅛⅜⅝⅞]/g, (c) => ` ${FRACTIONS[c]} `).replace(/⁄/g, "/").replace(/\s+/g, " ").trim();
+
 export function parseIngredient(line: string): Ingredient {
   const raw = stripMarkdown(line);
-  let text = raw
-    .replace(/\([^)]*\)/g, " ")
-    .replace(/[½¼¾⅓⅔⅛⅜⅝⅞]/g, (c) => ` ${FRACTIONS[c]} `)
-    .replace(/⁄/g, "/")
-    .replace(/\s+/g, " ").trim();
+  let text = plainFractions(raw.replace(/\([^)]*\)/g, " "));
 
   let qty: number | null = null;
   let unit: string | null = null;
@@ -178,7 +176,7 @@ function pluralUnit(unit: string): string {
   return /(ch|sh|x)$/.test(unit) ? `${unit}es` : `${unit}s`;
 }
 
-function formatNumber(n: number): string {
+export function formatNumber(n: number): string {
   const whole = Math.floor(n + 0.01);
   const frac = n - whole;
   if (Math.abs(frac) < 0.01) return String(whole);
@@ -204,4 +202,45 @@ export function totalAmount(items: Pick<Ingredient, "qty" | "unit">[]): string {
     const [unit, def] = options.find(([, u]) => total >= u.factor) ?? options.at(-1)!;
     return `${formatNumber(total / def.factor)} ${unit}`;
   }).join(" + ");
+}
+
+function unitTotals(amount: string): Map<string, number> {
+  const totals = new Map<string, number>();
+  for (const part of amount.split(" + ").filter(Boolean)) {
+    const text = plainFractions(part);
+    const m = QTY.exec(text);
+    if (!m) continue;
+    const word = text.slice(m[0].length);
+    const unit = unitByAlias.get(word) ?? word;
+    totals.set(UNITS[unit]?.family ?? unit, toNumber(m[1]!) * (UNITS[unit]?.factor ?? 1));
+  }
+  return totals;
+}
+
+/** Whether one amount written by totalAmount is at least as much as another, unit by unit. */
+export function covers(have: string, need: string): boolean {
+  const had = unitTotals(have);
+  return [...unitTotals(need)].every(([unit, n]) => (had.get(unit) ?? 0) >= n * 0.99); // Allow for rounding.
+}
+
+/** Multiply an ingredient's amount, both for adding up and in the line as written. */
+export function scaleIngredient(ing: Ingredient, factor: number): Ingredient {
+  if (factor === 1 || ing.qty === null) return ing;
+  return { ...ing, qty: ing.qty * factor, raw: scaleText(ing, factor) };
+}
+
+function scaleText({ raw, qty }: Ingredient, factor: number): string {
+  const text = plainFractions(raw);
+  const m = QTY.exec(text);
+  if (!m) return `${formatNumber(qty! * factor)} ${text.replace(/^(?:half )?\S+\s+/i, "")}`; // "a pinch of salt"
+  const rest = text.slice(m[0].length);
+  // In "400g tin tomatoes" the number is the size of the tin, not how many.
+  if (toNumber(m[2] ?? m[1]!) !== qty && !/^[x×]\s*\d/i.test(rest)) return `${formatNumber(factor)} x ${text}`;
+  const amounts = [m[1]!, m[2]].filter((n) => n !== undefined).map((n) => toNumber(n) * factor);
+  const gap = /\s$/.test(m[0]) ? " " : "";
+  const agreed = rest.replace(/^[a-z]+/i, (word) => {
+    const unit = unitByAlias.get(word.toLowerCase());
+    return !unit || UNITS[unit] ? word : amounts.at(-1)! > 1 ? pluralUnit(singular(word)) : singular(word);
+  });
+  return amounts.map(formatNumber).join("-") + gap + agreed;
 }

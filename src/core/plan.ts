@@ -1,5 +1,5 @@
 import { weekday } from "./dates.ts";
-import { stripMarkdown } from "./ingredients.ts";
+import { stripMarkdown, toNumber } from "./ingredients.ts";
 
 export interface Meal {
   date: string;
@@ -7,6 +7,8 @@ export interface Meal {
   link: string | null;
   title: string;
   cooked: boolean;
+  /** How much of the recipe to make; written after the link as "×1.5". */
+  scale: number;
   /** Position in the note; `source` guards against the note having changed since it was read. */
   line: number;
   source: string;
@@ -15,6 +17,7 @@ export interface Meal {
 export const EMPTY_PLAN = "# Meal plan\n";
 
 const dateHeading = (line: string) => /^#{1,6}\s+(\d{4}-\d{2}-\d{2})\b/.exec(line)?.[1];
+const SCALE = /(\]\])\s*[×x]\s*(\d[\d./]*)/;
 const isHeading = (line: string) => /^#{1,6}\s/.test(line);
 
 export function parsePlan(markdown: string): Meal[] {
@@ -26,9 +29,14 @@ export function parsePlan(markdown: string): Meal[] {
     if (!m || !date) return;
     const link = /\[\[([^\]|#]+)/.exec(m[2]!)?.[1]?.trim() ?? null;
     const title = link ? link.split("/").pop()! : stripMarkdown(m[2]!);
-    meals.push({ date, link, title, cooked: /x/i.test(m[1] ?? ""), line, source });
+    meals.push({ date, link, title, cooked: /x/i.test(m[1] ?? ""), scale: scaleOf(source), line, source });
   });
   return meals;
+}
+
+function scaleOf(source: string): number {
+  const n = toNumber(SCALE.exec(source)?.[2] ?? "1");
+  return Number.isFinite(n) && n > 0 ? n : 1;
 }
 
 export function addMeal(markdown: string, date: string, link: string): string {
@@ -63,4 +71,9 @@ export function removeMeal(markdown: string, meal: Meal): string {
 export function setCooked(markdown: string, meal: Meal, cooked: boolean): string {
   const box = `[${cooked ? "x" : " "}]`;
   return editMeal(markdown, meal, (l) => [l.replace(/^(\s*[-*+]\s+)(?:\[.\]\s+)?/, (_, bullet: string) => `${bullet}${box} `)]);
+}
+
+export function setScale(markdown: string, meal: Meal, scale: number): string {
+  const n = Math.round(scale * 10_000) / 10_000;
+  return editMeal(markdown, meal, (l) => [l.replace(SCALE, "$1").replace("]]", n === 1 ? "]]" : `]] ×${n}`)]);
 }

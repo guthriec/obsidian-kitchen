@@ -49,17 +49,11 @@ export function findItem(pantry: PantryItem[], key: string): PantryItem | undefi
   return pantry.find((i) => i.key === key) ?? pantry.find((i) => keysOf(i).includes(key));
 }
 
-/** The pantry item an ingredient uses. A match the user made in the recipe beats matching by name. */
-function itemFor(pantry: PantryItem[], { key, match }: Matchable): PantryItem | undefined {
-  return (match && findItem(pantry, match)) || findItem(pantry, key);
-}
-
 /** "pantry" and "low" can be cooked with what's at home; "shop" can't. */
-type Matchable = Pick<Ingredient, "key" | "match">;
 export type Status = "pantry" | "low" | "shop";
 
-export function statusOf(pantry: PantryItem[], ingredient: Matchable): { status: Status; item?: PantryItem } {
-  const item = itemFor(pantry, ingredient);
+export function statusOf(pantry: PantryItem[], ingredient: Pick<Ingredient, "key">): { status: Status; item?: PantryItem } {
+  const item = findItem(pantry, ingredient.key);
   if (!item || item.level === "out") return { status: "shop", item };
   return { status: item.level === "low" ? "low" : "pantry", item };
 }
@@ -84,16 +78,66 @@ export function removeItem(markdown: string, key: string): string {
   return lines.filter((_, i) => !drop.has(i)).join("\n");
 }
 
+/** How an ingredient is written when added to the pantry: "2 large onions, diced" → "Onions". */
+export function pantryName(text: string): string {
+  const { name } = parseIngredient(text);
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
 /** Set an item's level, adding it to the pantry if it isn't there yet. */
 export function setLevel(markdown: string, name: string, level: Level): string {
   const { items } = scan(markdown);
   const key = parseIngredient(name).key;
   const found = findItem(items.map((l) => l.item), key);
-  if (!found) {
-    const clean = name.replace(/\s+/g, " ").trim();
-    return insert(markdown, clean.charAt(0).toUpperCase() + clean.slice(1), level);
-  }
+  if (!found) return insert(markdown, pantryName(name), level);
   if (found.level === level) return markdown;
   const line = items.find((l) => l.item === found)!;
   return insert(removeItem(markdown, found.key), line.text, level);
+}
+
+function setAliases(line: string, aliases: string[]): string {
+  const bare = line.replace(/\s*\(aka [^)]*\)/i, "").trimEnd();
+  return aliases.length ? `${bare} (aka ${aliases.join(", ")})` : bare;
+}
+
+/** Forget that a name means some pantry item. */
+export function removeAlias(markdown: string, alias: string): string {
+  const { lines, items } = scan(markdown);
+  const key = nameKey(alias);
+  for (const { index, item } of items) {
+    const kept = item.aliases.filter((a) => nameKey(a) !== key);
+    if (kept.length < item.aliases.length) lines[index] = setAliases(lines[index]!, kept);
+  }
+  return lines.join("\n");
+}
+
+const cleanAlias = (alias: string) => alias.replace(/[(),]/g, " ").replace(/\s+/g, " ").trim();
+
+/** Remember, for every recipe, that a name ("minced garlic") means this pantry item ("Garlic"). */
+export function addAlias(markdown: string, itemKey: string, alias: string): string {
+  const clean = cleanAlias(alias);
+  const { lines, items } = scan(removeAlias(markdown, clean)); // A name can only mean one item.
+  const line = items.find((l) => l.item.key === itemKey);
+  if (!line || !clean || line.item.key === nameKey(clean)) return markdown;
+  lines[line.index] = setAliases(lines[line.index]!, [...line.item.aliases, clean]);
+  return lines.join("\n");
+}
+
+/** Rename an item and replace its other names. */
+export function editItem(markdown: string, itemKey: string, name: string, aliases: string[]): string {
+  const newName = pantryName(name);
+  const newKey = nameKey(newName);
+  if (!newKey) throw new Error("Give the item a name.");
+  const unique = new Map(aliases.map(cleanAlias).filter(Boolean).map((a) => [nameKey(a), a]));
+  unique.delete(newKey);
+  const others = parsePantry(markdown).filter((i) => i.key !== itemKey);
+  const clash = others.find((i) => i.key === newKey || unique.has(i.key));
+  if (clash) throw new Error(`${clash.name} is already its own pantry item.`);
+  // A name can only mean one item, so take these from any other item that had them.
+  const { lines, items } = scan([newKey, ...unique.keys()].reduce(removeAlias, markdown));
+  const line = items.find((l) => l.item.key === itemKey);
+  if (!line) throw new Error("That item is no longer in the pantry.");
+  const bullet = /^\s*[-*+]\s+(?:\[.\]\s+)?/.exec(lines[line.index]!)![0];
+  lines[line.index] = setAliases(bullet + newName, [...unique.values()]);
+  return lines.join("\n");
 }

@@ -1,5 +1,5 @@
-import { type Ingredient, nameKey, totalAmount } from "./ingredients.ts";
-import { type PantryItem, statusOf } from "./pantry.ts";
+import { covers, type Ingredient, nameKey, totalAmount } from "./ingredients.ts";
+import { findItem, type PantryItem, statusOf } from "./pantry.ts";
 
 export interface PlannedRecipe { link: string; ingredients: Ingredient[] }
 
@@ -75,32 +75,28 @@ const render = (l: ShoppingLine) =>
   `- [${l.checked ? "x" : " "}] ` +
   [l.name, l.amount, l.recipes.map((r) => `[[${r}]]`).join(", ")].filter(Boolean).join(" · ");
 
-/** A tick survives an update unless the plan now needs more than was bought. */
-function stillBought(old: ShoppingLine, now: ShoppingLine): boolean {
-  if (old.amount === now.amount) return true;
-  return now.recipes.length < old.recipes.length && now.recipes.every((r) => old.recipes.includes(r));
-}
-
 /**
  * Write the list for a week. When one already exists, keep ticks, the Extras section, and anything
  * the user typed or already bought that the new list would otherwise drop.
  */
 export function renderShopping(weekStart: string, wanted: ShoppingLine[], pantry: PantryItem[], existing = ""): string {
+  // Compare by pantry item, so a tick carries over when "Minced garlic" is matched to "Garlic".
+  const keyOf = (l: ShoppingLine) => findItem(pantry, nameKey(l.name))?.key ?? nameKey(l.name);
   const old = parseShopping(existing).filter((l) => l.section !== "extras");
-  const oldByKey = new Map(old.map((l) => [nameKey(l.name), l]));
-  const wantedKeys = new Set(wanted.map((l) => nameKey(l.name)));
+  const wantedKeys = new Set(wanted.map(keyOf));
   const extraLines = parseShopping(existing).filter((l) => l.section === "extras");
   const absorbed = new Set<string>();
   const lines = wanted.map((l) => {
-    const before = oldByKey.get(nameKey(l.name));
-    if (before) return { ...l, checked: before.checked && stillBought(before, l) };
+    // A tick survives unless the plan now needs more than was bought.
+    const before = old.filter((o) => keyOf(o) === keyOf(l)); // Several, if lines were just matched to one item.
+    if (before.length) return { ...l, checked: before.some((o) => o.checked && covers(o.amount, l.amount)) };
     // Bought, dropped from the plan, then planned again (say, moved to another day): take the tick back from Extras.
-    const bought = extraLines.find((e) => e.checked && e.amount === l.amount && nameKey(e.name) === nameKey(l.name));
+    const bought = extraLines.find((e) => e.checked && keyOf(e) === keyOf(l) && covers(e.amount, l.amount));
     if (bought) absorbed.add(bought.source);
     return { ...l, checked: !!bought };
   });
   const rescued = old.filter((l) => {
-    if (wantedKeys.has(nameKey(l.name))) return false;
+    if (wantedKeys.has(keyOf(l))) return false;
     const typedByUser = l.section === "buy" && !l.recipes.length;
     return typedByUser || (l.checked && statusOf(pantry, { key: nameKey(l.name) }).status !== "pantry");
   });

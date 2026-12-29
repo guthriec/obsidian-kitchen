@@ -1,4 +1,6 @@
-import { type App, FuzzySuggestModal, Modal, Notice, Setting } from "obsidian";
+import { type App, type FuzzyMatch, FuzzySuggestModal, Modal, Notice, Setting } from "obsidian";
+import { parseIngredient } from "./core/ingredients.ts";
+import { findItem, type PantryItem, pantryName } from "./core/pantry.ts";
 import type { RecipeDraft } from "./core/recipe.ts";
 
 export function notifyError(e: unknown): void {
@@ -21,6 +23,70 @@ export class PickModal<T> extends FuzzySuggestModal<T> {
   getItems() { return this.items; }
   getItemText(item: T) { return this.label(item); }
   onChooseItem(item: T) { this.onPick(item); }
+}
+
+type PantryChoice = Pick<PantryItem, "name" | "aliases"> & { isNew?: boolean };
+
+/** Search the pantry, with an option to add what was typed when it isn't there yet. */
+export class PantryPickModal extends FuzzySuggestModal<PantryChoice> {
+  private pantry: PantryItem[];
+  private onPick: (name: string, isNew: boolean) => void;
+
+  constructor(app: App, placeholder: string, pantry: PantryItem[], onPick: (name: string, isNew: boolean) => void) {
+    super(app);
+    this.pantry = pantry;
+    this.onPick = onPick;
+    this.setPlaceholder(placeholder);
+    this.emptyStateText = "Type a name to add it to your pantry.";
+  }
+  getItems(): PantryChoice[] { return this.pantry; }
+  getItemText({ name, aliases }: PantryChoice) { return [name, ...aliases].join(", "); }
+
+  getSuggestions(query: string): FuzzyMatch<PantryChoice>[] {
+    const found = super.getSuggestions(query);
+    if (!query.trim()) return found;
+    const existing = findItem(this.pantry, parseIngredient(query).key);
+    const extra: PantryChoice = existing ?? { name: pantryName(query), aliases: [], isNew: true };
+    if (!found.some((f) => f.item === extra)) found.push({ item: extra, match: { score: 0, matches: [] } });
+    return found;
+  }
+
+  renderSuggestion(match: FuzzyMatch<PantryChoice>, el: HTMLElement) {
+    if (match.item.isNew) el.setText(`Add "${match.item.name}" to pantry`);
+    else super.renderSuggestion(match, el);
+  }
+
+  onChooseItem({ name, isNew }: PantryChoice) { this.onPick(name, !!isNew); }
+}
+
+export class EditItemModal extends Modal {
+  private item: PantryItem;
+  private save: (name: string, aliases: string[]) => Promise<void>;
+
+  constructor(app: App, item: PantryItem, save: (name: string, aliases: string[]) => Promise<void>) {
+    super(app);
+    this.item = item;
+    this.save = save;
+  }
+
+  onOpen(): void {
+    let { name } = this.item;
+    let aliases = this.item.aliases.join("\n");
+    this.setTitle(`Edit ${name}`);
+    this.modalEl.addClass("kitchen-recipe-modal");
+    new Setting(this.contentEl).setName("Name").addText((t) => t.setValue(name).onChange((v) => { name = v; }));
+    new Setting(this.contentEl).setName("Other names").setClass("kitchen-tall")
+      .setDesc("One per line. A recipe that uses any of these names counts as using this item.")
+      .addTextArea((t) => t.setValue(aliases).onChange((v) => { aliases = v; }));
+    new Setting(this.contentEl).addButton((b) => b.setButtonText("Save").setCta().onClick(async () => {
+      try {
+        await this.save(name, aliases.split("\n"));
+        this.close();
+      } catch (e) {
+        notifyError(e);
+      }
+    }));
+  }
 }
 
 export class NewRecipeModal extends Modal {
