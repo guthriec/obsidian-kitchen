@@ -1,0 +1,21 @@
+{
+  "name": "obsidian-kitchen",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "node esbuild.config.mjs --watch",
+    "build": "tsc && node esbuild.config.mjs",
+    "test": "node --test 'tests/*.test.ts'",
+    "vault:reset": "node scripts/reset-vault.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.16.0",
+    "typescript": "^7.1.2"
+  }
+}

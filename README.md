@@ -1,0 +1,44 @@
+# Kitchen for Obsidian
+
+Save recipes, plan the week's dinners, track your pantry and generate a shopping list. Everything is stored as plain Markdown in your vault.
+
+## Try it
+
+Needs Node 22.18 or later.
+
+```sh
+npm install
+npm run build
+```
+
+In Obsidian, choose **Open folder as vault**, pick `test-vault`, and trust the author when asked. Then click the chef's hat in the ribbon.
+
+To use it in your own vault, copy the contents of `dist/` to `<vault>/.obsidian/plugins/kitchen/` and enable **Kitchen** under Community plugins.
+
+## How it works
+
+**Recipes** are the notes in `Recipes/`. Kitchen reads the list under the `Ingredients` heading, amount first (`400 g spaghetti`). Subheadings such as "For the sauce" are fine.
+
+**Plan** shows one calendar week, opening on the coming one. Add any number of recipes to each day. Every recipe lists what to buy and what comes from the pantry.
+
+**Pantry** items are Plenty, Low or Out. Plenty and Low count as available; Out or untracked means a shop. Each recipe is checked on its own, so two dinners can rely on the same item. If a recipe words something differently, click the ingredient and choose **Same as a pantry item…**.
+
+**Shopping** combines the amounts for the week's uncooked dinners and also lists everything running low. Updating the list keeps your ticks and anything under Extras. A tick is cleared if the plan now needs more than you bought.
+
+**After cooking**, tick the dinner in the Plan tab and Kitchen asks what's left of each pantry item it used. The pantry never changes without you choosing it. Ticking the box in the note itself doesn't ask.
+
+## Files
+
+| Note | Format |
+| --- | --- |
+| `Kitchen/Meal Plan.md` | `## 2027-01-04 Monday`, then `- [ ] [[Recipe]]`. `[x]` means cooked. |
+| `Kitchen/Pantry.md` | Items under `## Plenty`, `## Low` and `## Out`. `- Rice (aka basmati rice)` adds another name. |
+| `Kitchen/Shopping/Week of 2027-01-04.md` | A checklist you can also use on your phone. |
+
+Folders and the first day of the week can be changed in settings.
+
+## Development
+
+- `npm run dev` rebuilds into the test vault on change. Reload the plugin in Obsidian to see it.
+- `npm test` runs the unit tests for `src/core/`, which has no Obsidian dependency.
+- `npm run vault:reset` restores the test vault's sample plan and pantry.

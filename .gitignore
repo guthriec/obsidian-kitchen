@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.DS_Store
+# Built plugin and per-machine Obsidian state in the test vault
+test-vault/.obsidian/plugins/
+test-vault/.obsidian/workspace*.json
+test-vault/.trash/

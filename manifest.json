@@ -1,0 +1,9 @@
+{
+  "id": "kitchen",
+  "name": "Kitchen",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.7",
+  "description": "Save recipes, plan the week's dinners, track your pantry and generate a shopping list.",
+  "author": "Chris Guthrie",
+  "isDesktopOnly": false
+}
