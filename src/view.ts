@@ -452,7 +452,7 @@ export class KitchenView extends FileView {
       for (const item of items) {
         const row = root.createDiv({ cls: "kitchen-row" });
         row.toggleClass("is-highlighted", item.key === this.highlight);
-        const name = row.createEl("button", { cls: "kitchen-row-button", attr: { "aria-label": `Edit ${item.name}`, "data-focus": `edit-${item.key}` } });
+        const name = row.createEl("button", { cls: "kitchen-row-button", attr: { "data-focus": `edit-${item.key}` } });
         const text = name.createDiv({ cls: "kitchen-row-name", text: item.name });
         name.onclick = () => new EditItemModal(this.app, item, (n, aliases) =>
           this.store.editPantry((t) => editItem(t, item.key, n, aliases))).open();
