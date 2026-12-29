@@ -363,15 +363,20 @@ export class KitchenView extends FileView {
   private renderShoppingLine(root: HTMLElement, week: string, line: ParsedLine, pantry: PantryItem[]) {
     const row = root.createDiv({ cls: "kitchen-row" });
     row.toggleClass("is-checked", line.checked);
-    const label = row.createEl("label", { cls: "kitchen-row-label" });
-    const box = label.createEl("input", { type: "checkbox", attr: { "data-focus": `buy-${line.section}-${line.name}` } });
+    const box = row.createEl("input", { type: "checkbox", attr: { "aria-label": `${line.name} bought`, "data-focus": `buy-${line.section}-${line.name}` } });
     box.checked = line.checked;
     box.onchange = () => this.run(() => this.store.editShopping(week, (t) => setChecked(t, line, box.checked)));
-    label.createSpan({ cls: "kitchen-row-name", text: line.name });
-    label.createSpan({ text: line.amount });
-    label.createSpan({ cls: "kitchen-muted kitchen-row-recipes", text: line.recipes.map((r) => r.split("/").pop()).join(", ") });
     const open = (e: MouseEvent) => { e.preventDefault(); this.ingredientMenu(e, line.name, pantry); };
-    this.iconButton(row, "more-vertical", `Pantry options for ${line.name}`, open);
+    const item = row.createEl("button", { cls: "kitchen-row-button", attr: { "data-focus": `item-${line.section}-${line.name}` } });
+    item.createSpan({ cls: "kitchen-row-name", text: line.name });
+    item.createSpan({ text: line.amount });
+    item.onclick = open;
+    const recipes = row.createDiv({ cls: "kitchen-muted kitchen-row-recipes" });
+    line.recipes.forEach((recipe, i) => {
+      if (i) recipes.appendText(", ");
+      const link = recipes.createEl("a", { text: recipe.split("/").pop()!, href: "#" });
+      link.onclick = (e) => { e.preventDefault(); this.openNote(recipe, e); };
+    });
     row.oncontextmenu = open;
   }
 
@@ -447,11 +452,12 @@ export class KitchenView extends FileView {
       for (const item of items) {
         const row = root.createDiv({ cls: "kitchen-row" });
         row.toggleClass("is-highlighted", item.key === this.highlight);
-        const name = row.createDiv({ cls: "kitchen-row-name", text: item.name });
-        if (item.aliases.length) name.createDiv({ cls: "kitchen-muted", text: `Also matches: ${item.aliases.join(", ")}` });
+        const name = row.createEl("button", { cls: "kitchen-row-button", attr: { "aria-label": `Edit ${item.name}`, "data-focus": `edit-${item.key}` } });
+        const text = name.createDiv({ cls: "kitchen-row-name", text: item.name });
+        name.onclick = () => new EditItemModal(this.app, item, (n, aliases) =>
+          this.store.editPantry((t) => editItem(t, item.key, n, aliases))).open();
+        if (item.aliases.length) text.createDiv({ cls: "kitchen-muted", text: `Also matches: ${item.aliases.join(", ")}` });
         segmented(row, item.name, LEVEL_CHOICES, item.level, (v) => this.run(() => this.store.editPantry((t) => setLevel(t, item.name, v))));
-        this.iconButton(row, "pencil", `Edit ${item.name}`, () =>
-          new EditItemModal(this.app, item, (n, aliases) => this.store.editPantry((t) => editItem(t, item.key, n, aliases))).open());
         this.iconButton(row, "trash-2", `Remove ${item.name}`, () => this.run(() => this.store.editPantry((t) => removeItem(t, item.key))));
       }
     }
