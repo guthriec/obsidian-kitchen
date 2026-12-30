@@ -4,7 +4,7 @@ import { formatNumber, type Ingredient, nameKey, parseIngredient } from "./core/
 import {
   addAlias, editItem, findItem, type Level, LEVEL_LABEL, LEVELS, type PantryItem, pantryName, removeAlias, removeItem, setLevel, type Status, statusOf,
 } from "./core/pantry.ts";
-import { addMeal, addNote, editNote, type Meal, removeMeal, removeMeals, setCooked, setIngredients, setScale } from "./core/plan.ts";
+import { addMeal, addNote, editNote, isNotBuying, type Meal, removeMeal, removeMeals, setCooked, setIngredients, setNotBuying, setScale } from "./core/plan.ts";
 import { addExtra, type ParsedLine, removeLines, RESTOCK, RESTOCK_TITLE, type Section, SECTION_TITLE, setChecked } from "./core/shopping.ts";
 import type KitchenPlugin from "./main.ts";
 import { EditItemModal, notifyError, PantryPickModal, PickModal, ReviewModal, segmented, TextModal } from "./modals.ts";
@@ -17,7 +17,7 @@ const TABS: [Tab, string, string][] = [
   ["pantry", "Pantry", "package"],
   ["recipes", "Recipes", "book-open"],
 ];
-const STATUS_ICON: Record<Status, string> = { pantry: "check", low: "battery-low", shop: "shopping-cart" };
+const STATUS_ICON: Record<Status | "skip", string> = { pantry: "check", low: "battery-low", shop: "shopping-cart", skip: "circle-slash" };
 const LEVEL_CHOICES = LEVELS.map((value) => ({ value, label: LEVEL_LABEL[value] }));
 
 /** Shows a Kitchen note (plan, pantry or shopping list) as an interactive screen instead of Markdown. */
@@ -243,7 +243,7 @@ export class KitchenView extends FileView {
     head.createSpan({ cls: "kitchen-meal-name", text: "Ingredients" });
     this.iconButton(head, "x", `Remove ${day}'s ingredients`, () => this.run(() => this.store.editPlan((t) => removeMeals(t, loose))));
     if (cooked) card.createDiv({ cls: "kitchen-muted", text: loose.map((l) => l.title).join(", ") });
-    else this.renderIngredients(card, loose.filter((l) => !l.cooked).flatMap((l) => l.ingredients), pantry);
+    else this.renderIngredients(card, loose.filter((l) => !l.cooked).flatMap((l) => l.ingredients.map((ing) => ({ ing, meal: l }))), pantry);
   }
 
   private pickRecipe(data: KitchenData, date: string) {
@@ -288,7 +288,7 @@ export class KitchenView extends FileView {
       return;
     }
     this.renderScale(card, meal, recipe.servings);
-    this.renderIngredients(card, meal.ingredients, data.pantry);
+    this.renderIngredients(card, meal.ingredients.map((ing) => ({ ing, meal })), data.pantry);
   }
 
   /** The scale factor, stepped by halves, and the servings it makes, which can be typed in directly. */
@@ -316,28 +316,42 @@ export class KitchenView extends FileView {
   }
 
   /** A recipe's ingredients, split by where they come from. Shared by the plan and the recipes tab. */
-  private renderIngredients(card: HTMLElement, ingredients: Ingredient[], pantry: PantryItem[]) {
-    const checked = ingredients.map((ing) => ({ ing, ...statusOf(pantry, ing) }));
-    const shop = checked.filter((c) => c.status === "shop");
-    const home = checked.filter((c) => c.status !== "shop");
-    for (const [title, group] of [["To buy", shop], ["From the pantry", home]] as const) {
+  private renderIngredients(card: HTMLElement, ingredients: { ing: Ingredient; meal?: Meal }[], pantry: PantryItem[]) {
+    const checked = ingredients.map(({ ing, meal }) => {
+      const { status } = statusOf(pantry, ing);
+      return { ing, meal, status: status === "shop" && meal && isNotBuying(meal, ing) ? "skip" as const : status };
+    });
+    const groups = [
+      ["To buy", checked.filter((c) => c.status === "shop")],
+      ["Not buying", checked.filter((c) => c.status === "skip")],
+      ["From the pantry", checked.filter((c) => c.status === "pantry" || c.status === "low")],
+    ] as const;
+    for (const [title, group] of groups) {
       if (!group.length) continue;
       card.createDiv({ cls: "kitchen-group", text: `${title} (${group.length})` });
-      for (const c of group) this.renderIngredient(card, c.ing, c.status, pantry);
+      for (const c of group) this.renderIngredient(card, c.ing, c.status, pantry, c.meal);
     }
   }
 
-  private renderIngredient(parent: HTMLElement, ing: Ingredient, status: Status, pantry: PantryItem[]) {
+  private renderIngredient(parent: HTMLElement, ing: Ingredient, status: Status | "skip", pantry: PantryItem[], meal?: Meal) {
     const row = parent.createEl("button", { cls: `kitchen-ingredient is-${status}` });
     setIcon(row.createSpan({ cls: "kitchen-icon" }), STATUS_ICON[status]);
     row.createSpan({ text: ing.raw });
     if (status === "low") row.createSpan({ cls: "kitchen-tag", text: "Low" });
-    row.onclick = (e) => this.ingredientMenu(e, ing.name, pantry);
+    const skipped = status === "skip";
+    const addSkip = (menu: Menu) => {
+      if (!meal || (status !== "shop" && !skipped)) return; // Nothing would be bought anyway.
+      menu.addItem((i) => i.setTitle("No need to buy this time").setChecked(skipped)
+        .onClick(() => this.run(() => this.store.editPlan((t) => setNotBuying(t, meal, ing, !skipped)))));
+      menu.addSeparator();
+    };
+    row.onclick = (e) => this.ingredientMenu(e, ing.name, pantry, addSkip);
   }
 
   /** Everything that links an ingredient to the pantry. Shared by the plan and the shopping list. */
-  private ingredientMenu(e: MouseEvent, name: string, pantry: PantryItem[]) {
+  private ingredientMenu(e: MouseEvent, name: string, pantry: PantryItem[], addFirst?: (menu: Menu) => void) {
     const menu = new Menu();
+    addFirst?.(menu);
     const key = nameKey(name);
     const item = findItem(pantry, key);
     const edit = (fn: (text: string) => string) => this.run(() => this.store.editPantry(fn));
@@ -408,10 +422,11 @@ export class KitchenView extends FileView {
       return;
     }
     const week = this.week;
-    const done = list.filter((l) => l.checked);
-    const put = bar.createEl("button", { text: "Put ticked items in pantry" });
+    // Only what the pantry already tracks. Anything else stays ticked on the list, which marks it as bought.
+    const done = list.filter((l) => l.checked && findItem(data.pantry, statusKey(l)));
+    const put = bar.createEl("button", { text: "Restock pantry", attr: { "aria-label": "Update the pantry items you ticked" } });
     put.disabled = !done.length;
-    put.onclick = () => this.putAway(week, done, data.pantry);
+    put.onclick = () => this.putAway(week, done);
 
     const lines = (section: Section) => list.filter((l) => l.section === section);
     const draw = (section: Section) => lines(section).forEach((line) => this.renderShoppingLine(root, week, line, data.pantry));
@@ -449,16 +464,12 @@ export class KitchenView extends FileView {
     row.oncontextmenu = open;
   }
 
-  private putAway(week: string, lines: ParsedLine[], pantry: PantryItem[]) {
+  private putAway(week: string, lines: ParsedLine[]) {
     new ReviewModal<"plenty" | "low" | "skip">(this.app, {
-      title: "Put shopping away",
-      intro: "Items you add to the pantry come off this list. Skipped items stay ticked.",
+      title: "Restock pantry",
+      intro: "These ticked items are in your pantry. Updating them takes them off this list. Skipped items stay ticked.",
       choices: [{ value: "plenty", label: "Plenty" }, { value: "low", label: "Low" }, { value: "skip", label: "Skip" }],
-      // Hand-typed extras are often not food, so skip those unless the pantry already tracks them.
-      rows: lines.map((l) => ({
-        label: l.name,
-        value: l.section === "extras" && !findItem(pantry, statusKey(l)) ? "skip" : "plenty",
-      })),
+      rows: lines.map((l) => ({ label: l.name, value: "plenty" })),
       save: async (values) => {
         const added = lines.filter((_, i) => values[i] !== "skip");
         // The list first: changing the pantry makes the list update, which could remove these lines itself.
@@ -558,7 +569,7 @@ export class KitchenView extends FileView {
         const link = head.createEl("a", { cls: "kitchen-meal-name", text: r.name, href: "#" });
         link.onclick = (e) => { e.preventDefault(); this.openNote(r.file.path, e); };
         this.iconButton(head, "calendar-plus", `Add ${r.name} to a day`, () => void this.plugin.planRecipe(r.file));
-        if (r.ingredients) this.renderIngredients(card, r.ingredients, data.pantry);
+        if (r.ingredients) this.renderIngredients(card, r.ingredients.map((ing) => ({ ing })), data.pantry);
         else card.createDiv({ cls: "kitchen-muted", text: "Add an Ingredients heading to this recipe to check it against the pantry." });
       }
     };

@@ -3,7 +3,7 @@ import { addDays, startOfWeek, toIso, type ViewedWeek, weekToShow } from "./core
 import { addProperties, splitFrontmatter } from "./core/frontmatter.ts";
 import { type Ingredient, parseIngredientLine, scaleIngredient } from "./core/ingredients.ts";
 import { EMPTY_PANTRY, type PantryItem, parsePantry } from "./core/pantry.ts";
-import { EMPTY_PLAN, type Meal, parsePlan } from "./core/plan.ts";
+import { EMPTY_PLAN, isNotBuying, type Meal, parsePlan } from "./core/plan.ts";
 import { parseRecipe, parseServings, type RecipeDraft, renderRecipe } from "./core/recipe.ts";
 import { buildShopping, parseShopping, type ParsedLine, renderShopping } from "./core/shopping.ts";
 import type { KitchenSettings } from "./settings.ts";
@@ -249,10 +249,11 @@ export class KitchenStore {
   private render(data: KitchenData, week: string, existing: string): string {
     const end = addDays(week, 7);
     const toCook = (m: Meal) => m.date >= week && m.date < end && !m.cooked;
-    const planned = data.meals.filter(toCook).flatMap((m) => (m.ingredients ? [{ link: m.link!, ingredients: m.ingredients }] : []));
+    const toBuy = (m: Meal & { ingredients: Ingredient[] | null }) => m.ingredients?.filter((i) => !isNotBuying(m, i)) ?? [];
+    const planned = data.meals.filter(toCook).map((m) => ({ link: m.link!, ingredients: toBuy(m) }));
     // Separate ingredients come from the plan itself, so that is what the list links to.
     const plan = this.locate({ tab: "plan" });
-    const loose = data.loose.filter(toCook).flatMap((l) => l.ingredients);
+    const loose = data.loose.filter(toCook).flatMap(toBuy);
     if (plan && loose.length) planned.push({ link: this.app.metadataCache.fileToLinktext(plan, ""), ingredients: loose });
     return renderShopping(week, buildShopping(planned, data.pantry), data.pantry, existing, this.knownPantryKeys);
   }

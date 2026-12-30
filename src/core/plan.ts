@@ -1,5 +1,5 @@
 import { weekday } from "./dates.ts";
-import { stripMarkdown, toNumber } from "./ingredients.ts";
+import { type Ingredient, nameKey, stripMarkdown, toNumber } from "./ingredients.ts";
 
 /**
  * - `recipe`: `- [ ] [[Curry]]`
@@ -21,6 +21,8 @@ export interface Meal {
   cooked: boolean;
   /** How much of the recipe to make; written after the link as "×1.5". */
   scale: number;
+  /** Names of ingredients not to buy for this meal; written at the end as "(not buying: naan, rice)". */
+  notBuying: string[];
   /** Position in the note; `source` guards against the note having changed since it was read. */
   line: number;
   source: string;
@@ -31,6 +33,7 @@ export const EMPTY_PLAN = "# Meal plan\n";
 const dateHeading = (line: string) => /^#{1,6}\s+(\d{4}-\d{2}-\d{2})\b/.exec(line)?.[1];
 const SCALE = /(\]\])\s*[×x]\s*(\d[\d./]*)/;
 const ONLY_LINK = /^\[\[[^\]]+\]\](?:\s*[×x]\s*\d[\d./]*)?$/;
+const NOT_BUYING = /\s*\(not buying:([^)]*)\)\s*$/i;
 const isHeading = (line: string) => /^#{1,6}\s/.test(line);
 
 export function parsePlan(markdown: string): Meal[] {
@@ -40,13 +43,17 @@ export function parsePlan(markdown: string): Meal[] {
     if (isHeading(source)) date = dateHeading(source);
     const m = /^\s*[-*+]\s+(?:\[(.)\]\s+)?(\S.*)$/.exec(source);
     if (!m || !date) return;
-    const text = m[2]!.trim();
+    // Notes are free text, so only entries that can have ingredients are checked for the suffix.
+    const full = m[2]!.trim();
+    const isEntry = m[1] !== undefined || ONLY_LINK.test(full.replace(NOT_BUYING, ""));
+    const text = isEntry ? full.replace(NOT_BUYING, "") : full;
+    const notBuying = (isEntry && NOT_BUYING.exec(full)?.[1]?.split(",").map((n) => n.trim()).filter(Boolean)) || [];
     const bare = m[1] === undefined;
     const isRecipe = bare ? ONLY_LINK.test(text) : text.includes("[[");
     const link = isRecipe ? /\[\[([^\]|#]+)/.exec(text)?.[1]?.trim() ?? null : null;
     const kind = link ? "recipe" : bare ? "note" : "ingredient";
     const title = link ? link.split("/").pop()! : stripMarkdown(text);
-    meals.push({ kind, date, link, title, text, bare, cooked: /x/i.test(m[1] ?? ""), scale: scaleOf(source), line, source });
+    meals.push({ kind, date, link, title, text, bare, cooked: /x/i.test(m[1] ?? ""), scale: scaleOf(source), notBuying, line, source });
   });
   return meals;
 }
@@ -129,4 +136,15 @@ export function setCooked(markdown: string, meal: Meal, cooked: boolean): string
 export function setScale(markdown: string, meal: Meal, scale: number): string {
   const n = Math.round(scale * 10_000) / 10_000;
   return editMeal(markdown, meal, (l) => [l.replace(SCALE, "$1").replace("]]", n === 1 ? "]]" : `]] ×${n}`)]);
+}
+
+export function isNotBuying(meal: Meal, ingredient: Pick<Ingredient, "key">): boolean {
+  return meal.notBuying.some((n) => nameKey(n) === ingredient.key);
+}
+
+/** Leave an ingredient off the shopping list for this meal only, or put it back. */
+export function setNotBuying(markdown: string, meal: Meal, ingredient: Pick<Ingredient, "name" | "key">, notBuying: boolean): string {
+  const names = meal.notBuying.filter((n) => nameKey(n) !== ingredient.key);
+  if (notBuying) names.push(oneLine(ingredient.name.replace(/[(),[\]]/g, " ")));
+  return editMeal(markdown, meal, (l) => [l.replace(NOT_BUYING, "").trimEnd() + (names.length ? ` (not buying: ${names.join(", ")})` : "")]);
 }

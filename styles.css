@@ -38,6 +38,7 @@ a.kitchen-meal-name:hover { text-decoration: underline; }
 .kitchen-ingredient.is-pantry .kitchen-icon { color: var(--text-success); }
 .kitchen-ingredient.is-low .kitchen-icon, .kitchen-tag { color: var(--text-warning); }
 .kitchen-ingredient.is-shop .kitchen-icon { color: var(--text-error); }
+.kitchen button.kitchen-ingredient.is-skip { color: var(--text-muted); }
 .kitchen-tag { margin-left: auto; font-size: var(--font-ui-smaller); }
 .kitchen button.kitchen-add-dinner { justify-content: flex-start; gap: var(--size-2-3); background: none; box-shadow: none; color: var(--text-muted); }
 .kitchen button.kitchen-add-dinner:hover { background: var(--background-modifier-hover); color: var(--text-normal); }

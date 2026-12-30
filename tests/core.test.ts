@@ -4,7 +4,7 @@ import { addDays, startOfWeek, weekDates, weekToShow } from "../src/core/dates.t
 import { addProperties, splitFrontmatter } from "../src/core/frontmatter.ts";
 import { covers, nameKey, parseIngredient, parseIngredientLine, scaleIngredient, totalAmount } from "../src/core/ingredients.ts";
 import { addAlias, editItem, EMPTY_PANTRY, findItem, pantryName, parsePantry, removeAlias, removeItem, setLevel, statusOf } from "../src/core/pantry.ts";
-import { addMeal, addNote, editNote, setIngredients, EMPTY_PLAN, parsePlan, removeMeal, setCooked, setScale } from "../src/core/plan.ts";
+import { addMeal, addNote, editNote, setIngredients, EMPTY_PLAN, parsePlan, removeMeal, setCooked, setScale, isNotBuying, setNotBuying } from "../src/core/plan.ts";
 import { parseRecipe, parseServings, renderRecipe } from "../src/core/recipe.ts";
 import { addExtra, buildShopping, parseShopping, removeLines, renderShopping, setChecked } from "../src/core/shopping.ts";
 
@@ -358,4 +358,33 @@ test("shopping: extras come before the pantry restock, split into out and low", 
   assert.equal(typed?.section, "extras", "typed at the end of the note");
   const without = pantry.filter((i) => i.name !== "Honey");
   assert.doesNotMatch(update(md, without, ["honey"]), /Honey/, "removed from the pantry");
+});
+
+test("plan: an ingredient can be left off the shopping list for one meal", () => {
+  const start = "## 2027-01-04 Monday\n\n- [ ] [[Curry]] ×2\n- [ ] 2 naan, warmed\n- Party (not buying: cake)\n\n## 2027-01-05 Tuesday\n\n- [[Curry]]\n";
+  const naan = parseIngredient("2 large naan, warmed");
+  const rice = parseIngredient("300 g basmati rice (rinsed)");
+  let md = setNotBuying(start, parsePlan(start)[0]!, naan, true);
+  md = setNotBuying(md, parsePlan(md)[0]!, rice, true);
+  assert.match(md, /- \[ \] \[\[Curry\]\] ×2 \(not buying: .*naan, basmati rice\)\n/);
+  const [monday, loose, note, tuesday] = parsePlan(md);
+  assert.ok(isNotBuying(monday!, naan) && isNotBuying(monday!, rice));
+  assert.equal(monday!.scale, 2);
+  assert.ok(!isNotBuying(tuesday!, naan), "only that meal");
+  assert.equal(note!.title, "Party (not buying: cake)", "notes are left alone");
+
+  // It stays with the meal through other changes.
+  md = setScale(md, monday!, 3);
+  md = setCooked(md, parsePlan(md)[0]!, true);
+  assert.ok(isNotBuying(parsePlan(md)[0]!, rice) && parsePlan(md)[0]!.scale === 3 && parsePlan(md)[0]!.cooked);
+  assert.ok(isNotBuying(parsePlan(setNotBuying(md, tuesday!, naan, true)).at(-1)!, naan), "a bare link");
+  assert.equal(parsePlan(setNotBuying(md, tuesday!, naan, true)).at(-1)!.kind, "recipe");
+
+  // A separate ingredient keeps its own text, so editing the day's list doesn't lose the mark.
+  const skipped = setNotBuying(start, loose!, naan, true);
+  const entry = parsePlan(skipped)[1]!;
+  assert.equal(entry.title, "2 naan, warmed");
+  assert.ok(isNotBuying(entry, naan));
+  assert.ok(isNotBuying(parsePlan(setIngredients(skipped, "2027-01-04", "2 naan, warmed\nmilk"))[1]!, naan));
+  assert.equal(setNotBuying(skipped, entry, naan, false), start, "undone");
 });
