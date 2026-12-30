@@ -274,6 +274,9 @@ export class KitchenStore {
   syncShopping(): Promise<void> {
     const run = this.syncing.then(async () => {
       await this.indexed();
+      // A missing plan or pantry is usually about to come back, from a sync or an undo. Updating the
+      // lists without it would clear them, along with everything ticked.
+      if (!this.locate({ tab: "plan" }) || (this.knownPantryKeys.size && !this.locate({ tab: "pantry" }))) return;
       const data = await this.load();
       const { firstDay } = this.settings();
       const planned = [...data.meals, ...data.loose].filter((m) => !m.cooked && m.ingredients).map((m) => startOfWeek(m.date, firstDay));
@@ -348,6 +351,12 @@ export class KitchenStore {
     const path = normalizePath(`${this.recipesFolder}/${clean}.md`);
     if (this.app.vault.getAbstractFileByPath(path)) throw new Error(`A recipe called "${clean}" already exists.`);
     return this.create(path, renderRecipe(draft));
+  }
+
+  /** A recipe note with the pantry to check it against. */
+  async loadRecipe(file: TFile): Promise<{ recipe: Recipe; pantry: PantryItem[] }> {
+    const [recipe, pantry] = await Promise.all([this.readRecipe(file), this.read({ tab: "pantry" })]);
+    return { recipe, pantry: parsePantry(pantry ?? "") };
   }
 
   isRecipe(file: TFile): boolean {

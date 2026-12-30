@@ -106,13 +106,16 @@ export function renderShopping(
   const extraLines = parseShopping(existing).filter((l) => l.section === "extras");
   const absorbed = new Set<string>();
   const lines = wanted.map((l) => {
-    // A tick survives unless the plan now needs more than was bought.
+    // A tick survives unless the plan now needs more than was bought. A ticked line keeps the amount
+    // that was bought, so that needing less for a while doesn't lose the tick.
     const before = old.filter((o) => keyOf(o) === keyOf(l)); // Several, if lines were just matched to one item.
-    if (before.length) return { ...l, checked: before.some((o) => o.checked && covers(o.amount, l.amount)) };
+    const done = before.find((o) => o.checked && covers(o.amount, l.amount));
+    if (before.length) return done ? { ...l, amount: done.amount, checked: true } : l;
     // Bought, dropped from the plan, then planned again (say, moved to another day): take the tick back from Extras.
     const bought = extraLines.find((e) => e.checked && keyOf(e) === keyOf(l) && covers(e.amount, l.amount));
-    if (bought) absorbed.add(bought.source);
-    return { ...l, checked: !!bought };
+    if (!bought) return l;
+    absorbed.add(bought.source);
+    return { ...l, amount: bought.amount, checked: true };
   });
   const rescued = old.filter((l) => {
     if (wantedKeys.has(keyOf(l))) return false;

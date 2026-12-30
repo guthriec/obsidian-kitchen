@@ -50,6 +50,9 @@ a.kitchen-meal-name:hover { text-decoration: underline; }
 .kitchen-note .clickable-icon { padding: var(--size-2-1); --icon-size: 14px; }
 .kitchen-add-dinner span { display: inline-flex; --icon-size: 14px; }
 
+.kitchen-recipe-panel { margin-bottom: var(--size-4-6); padding: var(--size-4-3); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); font-family: var(--font-interface); }
+.kitchen-recipe-panel summary { font-size: var(--font-ui-small); font-weight: var(--font-semibold); cursor: var(--cursor-link); }
+
 .kitchen-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--size-2-2) var(--size-4-3); padding: var(--size-4-2) 0; border-bottom: 1px solid var(--background-modifier-border); }
 .kitchen-row.is-highlighted { transition: background-color 0.4s; }
 .kitchen-row.is-highlighted { background: color-mix(in srgb, var(--interactive-accent) 30%, transparent); }

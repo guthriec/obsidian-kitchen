@@ -1,7 +1,9 @@
 import { debounce, MarkdownView, Notice, Plugin, TFile, type ViewState, WorkspaceLeaf } from "obsidian";
 import { addDays, formatDate, toIso } from "./core/dates.ts";
 import { addMeal } from "./core/plan.ts";
+import type { IngredientHost } from "./ingredient-list.ts";
 import { NewRecipeModal, notifyError, PickModal } from "./modals.ts";
+import { RecipePanel } from "./recipe-panel.ts";
 import { DEFAULT_SETTINGS, type KitchenSettings, KitchenSettingTab } from "./settings.ts";
 import { KitchenStore, type Tab } from "./store.ts";
 import { KitchenView, VIEW_TYPE } from "./view.ts";
@@ -11,8 +13,8 @@ export default class KitchenPlugin extends Plugin {
   store!: KitchenStore;
   /** Panes where the user chose to edit a Kitchen note as Markdown, and which note. */
   private asMarkdown = new WeakMap<WorkspaceLeaf, string>();
-  /** "Add to a day" buttons shown in the header of open recipe notes. */
-  private planButtons = new Map<MarkdownView, HTMLElement>();
+  /** What we add to open recipe notes: an "Add to a day" button in the header, and the ingredients at the top. */
+  private recipeNotes = new Map<MarkdownView, { button: HTMLElement; panel: RecipePanel }>();
 
   async onload() {
     this.settings = { ...DEFAULT_SETTINGS, ...(await this.loadData()) };
@@ -66,10 +68,13 @@ export default class KitchenPlugin extends Plugin {
       },
     });
 
-    const refresh = debounce(() => this.views().forEach((v) => void v.refresh()), 50);
-    this.registerEvent(this.app.workspace.on("layout-change", () => this.updatePlanButtons()));
-    this.registerEvent(this.app.workspace.on("file-open", () => this.updatePlanButtons()));
-    this.register(() => this.planButtons.forEach((b) => b.remove()));
+    const refresh = debounce(() => {
+      this.views().forEach((v) => void v.refresh());
+      this.updateRecipeNotes();
+    }, 50);
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.updateRecipeNotes()));
+    this.registerEvent(this.app.workspace.on("file-open", () => this.updateRecipeNotes()));
+    this.register(() => this.recipeNotes.forEach(({ button, panel }) => { button.remove(); panel.remove(); }));
     // Wait for the layout so that loading the vault doesn't fire "create" for every note.
     this.app.workspace.onLayoutReady(() => {
       this.registerEvent(this.app.vault.on("create", refresh));
@@ -92,7 +97,7 @@ export default class KitchenPlugin extends Plugin {
       this.registerEvent(this.app.vault.on("rename", (f) => { onChange(f.path); sync(); }));
       this.registerEvent(this.app.metadataCache.on("resolved", () => { refresh(); sync(); }));
       refresh();
-      this.updatePlanButtons();
+      this.updateRecipeNotes();
       // Convert Kitchen notes that were already open when the plugin loaded.
       for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
         const state = leaf.getViewState();
@@ -142,26 +147,40 @@ export default class KitchenPlugin extends Plugin {
     return this.app.workspace.getLeavesOfType(VIEW_TYPE).map((l) => l.view).filter((v) => v instanceof KitchenView);
   }
 
-  async open(tab: Tab, week = this.store.recentWeek()) {
+  async open(tab: Tab, week = this.store.recentWeek()): Promise<KitchenView> {
     const { workspace } = this.app;
     const leaf = workspace.getLeavesOfType(VIEW_TYPE)[0] ?? workspace.getLeaf("tab");
     await this.show(leaf, tab, week);
     await workspace.revealLeaf(leaf);
+    return leaf.view as KitchenView;
   }
 
-  /** A pane keeps its header buttons when it moves to another note, so add or remove ours to suit. */
-  private updatePlanButtons() {
+  /** A pane keeps what we added when it moves to another note, so add, update or remove it to suit. */
+  private updateRecipeNotes() {
     const views = this.app.workspace.getLeavesOfType("markdown").map((l) => l.view).filter((v) => v instanceof MarkdownView);
-    for (const [view, button] of this.planButtons) {
+    for (const [view, { button, panel }] of this.recipeNotes) {
       if (views.includes(view) && view.file && this.store.isRecipe(view.file)) continue;
       button.remove();
-      this.planButtons.delete(view);
+      panel.remove();
+      this.recipeNotes.delete(view);
     }
     for (const view of views) {
-      if (this.planButtons.has(view) || !view.file || !this.store.isRecipe(view.file)) continue;
-      this.planButtons.set(view, view.addAction("calendar-plus", "Add to a day", () => {
-        if (view.file) void this.planRecipe(view.file);
-      }));
+      if (!view.file || !this.store.isRecipe(view.file)) continue;
+      let added = this.recipeNotes.get(view);
+      if (!added) {
+        const button = view.addAction("calendar-plus", "Add to a day", () => {
+          if (view.file) void this.planRecipe(view.file);
+        });
+        const host: IngredientHost = {
+          app: this.app,
+          store: this.store,
+          run: (action) => { action().catch(notifyError); },
+          showInPantry: async (key) => { await (await this.open("pantry")).showInPantry(key); },
+        };
+        added = { button, panel: new RecipePanel(host, view) };
+        this.recipeNotes.set(view, added);
+      }
+      added.panel.refresh().catch((e) => console.error("Kitchen: couldn't show the recipe's ingredients", e));
     }
   }
 

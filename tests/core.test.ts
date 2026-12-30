@@ -256,6 +256,22 @@ test("servings are read from numbers and text", () => {
   assert.deepEqual([4, "6", "4 servings", "Serves 4-6", "", undefined, 0].map(parseServings), [4, 6, 4, 4, null, null, null]);
 });
 
+test("shopping: a list survives its plan, pantry or a recipe going missing for a while", () => {
+  const curry = { link: "Curry", ingredients: ["200 g rice", "2 carrots", "1 onion"].flatMap(parseIngredientLine) };
+  const soup = { link: "Soup", ingredients: ["3 carrots", "500 ml stock", "1 leek"].flatMap(parseIngredientLine) };
+  const full = "# Pantry\n\n## Low\n\n- Stock\n- Flour\n\n## Out\n\n- Onions (aka onion)\n";
+  const known = new Set(parsePantry(full).map((i) => i.key));
+  const update = (planned: typeof curry[], text: string, md?: string) => {
+    const pantry = parsePantry(text);
+    return renderShopping("2027-01-04", buildShopping(planned, pantry), pantry, md, known);
+  };
+  const ticked = addExtra(update([curry, soup], full), "Candles").replace(/- \[ \](?! Candles)/g, "- [x]");
+  const list = update([curry, soup], full, ticked);
+  for (const [planned, pantry] of [[[], full], [[curry, soup], ""], [[], ""], [[curry], full], [[soup], full]] as const) {
+    assert.equal(update([curry, soup], full, update([...planned], pantry, list)), list);
+  }
+});
+
 test("shopping: scaling down keeps a tick, scaling up clears it", () => {
   assert.equal(covers("1⅓ kg + 1 tin", "900 g"), true);
   assert.equal(covers("900 g", "1 kg"), false);

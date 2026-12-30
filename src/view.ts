@@ -1,13 +1,14 @@
-import { FileView, Keymap, Menu, Notice, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { FileView, Keymap, Notice, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { addDays, formatDate, toIso, weekDates, weekToShow } from "./core/dates.ts";
-import { formatNumber, type Ingredient, nameKey, parseIngredient } from "./core/ingredients.ts";
+import { formatNumber, type Ingredient } from "./core/ingredients.ts";
 import {
-  addAlias, editItem, findItem, type Level, LEVEL_LABEL, LEVELS, type PantryItem, pantryName, removeAlias, removeItem, setLevel, type Status, statusOf,
+  editItem, findItem, type Level, LEVEL_LABEL, LEVELS, type PantryItem, pantryName, removeItem, setLevel, statusOf,
 } from "./core/pantry.ts";
-import { addMeal, addNote, editNote, isNotBuying, type Meal, removeMeal, removeMeals, setCooked, setIngredients, setNotBuying, setScale } from "./core/plan.ts";
+import { addMeal, addNote, editNote, type Meal, removeMeal, removeMeals, setCooked, setIngredients, setScale } from "./core/plan.ts";
 import { addExtra, type ParsedLine, removeLines, RESTOCK, RESTOCK_TITLE, type Section, SECTION_TITLE, setChecked } from "./core/shopping.ts";
+import { type IngredientHost, ingredientMenu, LEVEL_CHOICES, renderIngredients, statusKey } from "./ingredient-list.ts";
 import type KitchenPlugin from "./main.ts";
-import { EditItemModal, notifyError, PantryPickModal, PickModal, ReviewModal, segmented, TextModal } from "./modals.ts";
+import { EditItemModal, notifyError, PickModal, ReviewModal, segmented, TextModal } from "./modals.ts";
 import type { KitchenData, LooseIngredient, PlannedMeal, Recipe, Tab } from "./store.ts";
 
 export const VIEW_TYPE = "kitchen-view";
@@ -17,11 +18,9 @@ const TABS: [Tab, string, string][] = [
   ["pantry", "Pantry", "package"],
   ["recipes", "Recipes", "book-open"],
 ];
-const STATUS_ICON: Record<Status | "skip", string> = { pantry: "check", low: "battery-low", shop: "shopping-cart", skip: "circle-slash" };
-const LEVEL_CHOICES = LEVELS.map((value) => ({ value, label: LEVEL_LABEL[value] }));
 
 /** Shows a Kitchen note (plan, pantry or shopping list) as an interactive screen instead of Markdown. */
-export class KitchenView extends FileView {
+export class KitchenView extends FileView implements IngredientHost {
   allowNoFile = true; // The recipes screen, and weeks without a shopping list, have no note.
   navigation = true;
   private plugin: KitchenPlugin;
@@ -49,7 +48,7 @@ export class KitchenView extends FileView {
   getDisplayText() { return this.file?.basename ?? TABS.find(([tab]) => tab === this.tab)![1]; }
   getIcon() { return "chef-hat"; }
 
-  private get store() { return this.plugin.store; }
+  get store() { return this.plugin.store; }
 
   getState(): Record<string, unknown> {
     return { ...super.getState(), tab: this.tab, week: this.week, openedIn: this.openedIn };
@@ -103,7 +102,7 @@ export class KitchenView extends FileView {
   }
 
   /** Run a change and report any failure. The vault's change event redraws the view. */
-  private run(action: () => Promise<unknown>) {
+  run(action: () => Promise<unknown>) {
     action().catch((e) => {
       notifyError(e);
       void this.refresh();
@@ -243,7 +242,7 @@ export class KitchenView extends FileView {
     head.createSpan({ cls: "kitchen-meal-name", text: "Ingredients" });
     this.iconButton(head, "x", `Remove ${day}'s ingredients`, () => this.run(() => this.store.editPlan((t) => removeMeals(t, loose))));
     if (cooked) card.createDiv({ cls: "kitchen-muted", text: loose.map((l) => l.title).join(", ") });
-    else this.renderIngredients(card, loose.filter((l) => !l.cooked).flatMap((l) => l.ingredients.map((ing) => ({ ing, meal: l }))), pantry);
+    else renderIngredients(this, card, loose.filter((l) => !l.cooked).flatMap((l) => l.ingredients.map((ing) => ({ ing, meal: l }))), pantry);
   }
 
   private pickRecipe(data: KitchenData, date: string) {
@@ -288,7 +287,7 @@ export class KitchenView extends FileView {
       return;
     }
     this.renderScale(card, meal, recipe.servings);
-    this.renderIngredients(card, meal.ingredients.map((ing) => ({ ing, meal })), data.pantry);
+    renderIngredients(this, card, meal.ingredients.map((ing) => ({ ing, meal })), data.pantry);
   }
 
   /** The scale factor, stepped by halves, and the servings it makes, which can be typed in directly. */
@@ -315,71 +314,7 @@ export class KitchenView extends FileView {
     label.createSpan({ text: shown === "1" ? "serving" : "servings" });
   }
 
-  /** A recipe's ingredients, split by where they come from. Shared by the plan and the recipes tab. */
-  private renderIngredients(card: HTMLElement, ingredients: { ing: Ingredient; meal?: Meal }[], pantry: PantryItem[]) {
-    const checked = ingredients.map(({ ing, meal }) => {
-      const { status } = statusOf(pantry, ing);
-      return { ing, meal, status: status === "shop" && meal && isNotBuying(meal, ing) ? "skip" as const : status };
-    });
-    const groups = [
-      ["To buy", checked.filter((c) => c.status === "shop")],
-      ["Not buying", checked.filter((c) => c.status === "skip")],
-      ["From the pantry", checked.filter((c) => c.status === "pantry" || c.status === "low")],
-    ] as const;
-    for (const [title, group] of groups) {
-      if (!group.length) continue;
-      card.createDiv({ cls: "kitchen-group", text: `${title} (${group.length})` });
-      for (const c of group) this.renderIngredient(card, c.ing, c.status, pantry, c.meal);
-    }
-  }
-
-  private renderIngredient(parent: HTMLElement, ing: Ingredient, status: Status | "skip", pantry: PantryItem[], meal?: Meal) {
-    const row = parent.createEl("button", { cls: `kitchen-ingredient is-${status}` });
-    setIcon(row.createSpan({ cls: "kitchen-icon" }), STATUS_ICON[status]);
-    row.createSpan({ text: ing.raw });
-    if (status === "low") row.createSpan({ cls: "kitchen-tag", text: "Low" });
-    const skipped = status === "skip";
-    const addSkip = (menu: Menu) => {
-      if (!meal || (status !== "shop" && !skipped)) return; // Nothing would be bought anyway.
-      menu.addItem((i) => i.setTitle("No need to buy this time").setChecked(skipped)
-        .onClick(() => this.run(() => this.store.editPlan((t) => setNotBuying(t, meal, ing, !skipped)))));
-      menu.addSeparator();
-    };
-    row.onclick = (e) => this.ingredientMenu(e, ing.name, pantry, addSkip);
-  }
-
-  /** Everything that links an ingredient to the pantry. Shared by the plan and the shopping list. */
-  private ingredientMenu(e: MouseEvent, name: string, pantry: PantryItem[], addFirst?: (menu: Menu) => void) {
-    const menu = new Menu();
-    addFirst?.(menu);
-    const key = nameKey(name);
-    const item = findItem(pantry, key);
-    const edit = (fn: (text: string) => string) => this.run(() => this.store.editPantry(fn));
-    for (const { value, label } of LEVEL_CHOICES) {
-      menu.addItem((i) => i.setTitle(`${item ? item.name : `Add "${pantryName(name)}" to pantry`}: ${label}`).setChecked(item?.level === value)
-        .onClick(() => edit((t) => setLevel(t, item?.name ?? name, value))));
-    }
-    menu.addSeparator();
-    if (item) menu.addItem((i) => i.setTitle("Show in pantry").setIcon("package").onClick(() => this.run(() => this.showInPantry(item.key))));
-    // An ingredient with the item's own name needs no match.
-    if (item?.key !== key) {
-      menu.addItem((i) => i.setTitle(item ? "Match to a different pantry item…" : "Match to a pantry item…").setIcon("link").onClick(() =>
-        new PantryPickModal(this.app, `"${name}" is the same as…`, pantry, (picked, newLevel) => edit((t) =>
-          addAlias(newLevel ? setLevel(t, picked, newLevel) : t, statusKey({ name: picked }), name))).open()));
-    }
-    // The shopping list shows the item's name rather than the recipe's wording, so list all its matches there.
-    const forget = item ? (item.key === key ? item.aliases : [name]) : [];
-    for (const alias of forget) {
-      menu.addItem((i) => i.setTitle(`Forget "${alias}" = ${item!.name}`).setIcon("unlink").onClick(() => edit((t) => removeAlias(t, alias))));
-    }
-    if (e.type === "click" && e.detail === 0) {
-      const el = e.currentTarget as HTMLElement; // Opened from the keyboard, so there is no pointer position.
-      const { left, bottom } = el.getBoundingClientRect();
-      menu.showAtPosition({ x: left, y: bottom }, el.ownerDocument);
-    } else menu.showAtMouseEvent(e);
-  }
-
-  private async showInPantry(key: string) {
+  async showInPantry(key: string) {
     this.drafts["pantry"] = ""; // A leftover search could hide the item.
     this.highlight = key; // Kept in a field so that a redraw doesn't drop it.
     await this.show("pantry");
@@ -450,7 +385,7 @@ export class KitchenView extends FileView {
     const box = row.createEl("input", { type: "checkbox", attr: { "aria-label": `${line.name} bought`, "data-focus": `buy-${line.section}-${line.name}` } });
     box.checked = line.checked;
     box.onchange = () => this.run(() => this.store.editShopping(week, (t) => setChecked(t, line, box.checked)));
-    const open = (e: MouseEvent) => { e.preventDefault(); this.ingredientMenu(e, line.name, pantry); };
+    const open = (e: MouseEvent) => { e.preventDefault(); ingredientMenu(this, e, line.name, pantry); };
     const item = row.createEl("button", { cls: "kitchen-row-button", attr: { "data-focus": `item-${line.section}-${line.name}` } });
     item.createSpan({ cls: "kitchen-row-name", text: line.name });
     item.createSpan({ text: line.amount });
@@ -570,7 +505,7 @@ export class KitchenView extends FileView {
         const link = head.createEl("a", { cls: "kitchen-meal-name", text: r.name, href: "#" });
         link.onclick = (e) => { e.preventDefault(); this.openNote(r.file.path, e); };
         this.iconButton(head, "calendar-plus", `Add ${r.name} to a day`, () => void this.plugin.planRecipe(r.file));
-        if (r.ingredients) this.renderIngredients(card, r.ingredients.map((ing) => ({ ing })), data.pantry);
+        if (r.ingredients) renderIngredients(this, card, r.ingredients.map((ing) => ({ ing })), data.pantry);
         else card.createDiv({ cls: "kitchen-muted", text: "Add an Ingredients heading to this recipe to check it against the pantry." });
       }
     };
@@ -578,5 +513,3 @@ export class KitchenView extends FileView {
     draw();
   }
 }
-
-const statusKey = ({ name }: { name: string }) => parseIngredient(name).key;
