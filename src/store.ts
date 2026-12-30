@@ -1,5 +1,5 @@
 import { type App, normalizePath, type TFile, TFolder } from "obsidian";
-import { addDays, startOfWeek, toIso, type ViewedWeek, weekToShow } from "./core/dates.ts";
+import { addDays, startOfWeek, toIso, type ViewedWeek, weekday, weekToShow } from "./core/dates.ts";
 import { addProperties, splitFrontmatter } from "./core/frontmatter.ts";
 import { type Ingredient, parseIngredientLine, scaleIngredient } from "./core/ingredients.ts";
 import { EMPTY_PANTRY, type PantryItem, parsePantry } from "./core/pantry.ts";
@@ -251,10 +251,12 @@ export class KitchenStore {
     const toCook = (m: Meal) => m.date >= week && m.date < end && !m.cooked;
     const toBuy = (m: Meal & { ingredients: Ingredient[] | null }) => m.ingredients?.filter((i) => !isNotBuying(m, i)) ?? [];
     const planned = data.meals.filter(toCook).map((m) => ({ link: m.link!, ingredients: toBuy(m) }));
-    // Separate ingredients come from the plan itself, so that is what the list links to.
+    // Separate ingredients come from the plan itself, so link to that, showing the day they are for.
     const plan = this.locate({ tab: "plan" });
-    const loose = data.loose.filter(toCook).flatMap(toBuy);
-    if (plan && loose.length) planned.push({ link: this.app.metadataCache.fileToLinktext(plan, ""), ingredients: loose });
+    if (plan) {
+      const link = this.app.metadataCache.fileToLinktext(plan, "");
+      planned.push(...data.loose.filter(toCook).map((l) => ({ link: `${link}|${weekday(l.date)}`, ingredients: toBuy(l) })));
+    }
     return renderShopping(week, buildShopping(planned, data.pantry), data.pantry, existing, this.knownPantryKeys);
   }
 

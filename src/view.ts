@@ -458,8 +458,9 @@ export class KitchenView extends FileView {
     const recipes = row.createDiv({ cls: "kitchen-muted kitchen-row-recipes" });
     line.recipes.forEach((recipe, i) => {
       if (i) recipes.appendText(", ");
-      const link = recipes.createEl("a", { text: recipe.split("/").pop()!, href: "#" });
-      link.onclick = (e) => { e.preventDefault(); this.openNote(recipe, e); };
+      const [target, label] = recipe.split("|");
+      const link = recipes.createEl("a", { text: label ?? target!.split("/").pop()!, href: "#" });
+      link.onclick = (e) => { e.preventDefault(); this.openNote(target!, e); };
     });
     row.oncontextmenu = open;
   }

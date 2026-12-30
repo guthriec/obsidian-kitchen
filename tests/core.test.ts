@@ -388,3 +388,15 @@ test("plan: an ingredient can be left off the shopping list for one meal", () =>
   assert.ok(isNotBuying(parsePlan(setIngredients(skipped, "2027-01-04", "2 naan, warmed\nmilk"))[1]!, naan));
   assert.equal(setNotBuying(skipped, entry, naan, false), start, "undone");
 });
+
+test("shopping: separate ingredients show their days", () => {
+  const forDay = (day: string, line: string) => ({ link: `Meal Plan|${day}`, ingredients: [parseIngredient(line)] });
+  const planned = [recipe("Omelette", "3 eggs"), forDay("Monday", "2 salmon fillets"), forDay("Monday", "2 eggs"), forDay("Friday", "1 salmon fillet")];
+  const update = (md: string) => renderShopping("2027-01-04", buildShopping(planned, []), [], md);
+  // Lists written up to version 0.1.8 linked to the plan without a day.
+  const md = update("## To buy\n\n- [x] Salmon fillets · 3 · [[Meal Plan]]\n\n## Extras\n");
+  assert.match(md, /- \[ \] Eggs · 5 · \[\[Omelette\]\], \[\[Meal Plan\|Monday\]\]\n/);
+  assert.match(md, /- \[x\] Salmon fillets · 3 · \[\[Meal Plan\|Monday\]\], \[\[Meal Plan\|Friday\]\]\n/);
+  assert.deepEqual(parseShopping(md)[1]!.recipes, ["Meal Plan|Monday", "Meal Plan|Friday"]);
+  assert.equal(update(md), md, "stable");
+});

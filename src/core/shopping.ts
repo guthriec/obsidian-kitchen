@@ -15,6 +15,7 @@ export interface ShoppingLine {
   section: Section;
   name: string;
   amount: string;
+  /** What it is for, as link text: "Curry", or "Meal Plan|Monday" for a day's separate ingredients. */
   recipes: string[];
   checked: boolean;
 }
@@ -68,7 +69,7 @@ export function parseShopping(markdown: string): ParsedLine[] {
       section,
       name: name!.trim(),
       amount: rest.filter((r) => !r.includes("[[")).join(" · ").trim(),
-      recipes: [...rest.join(" ").matchAll(/\[\[([^\]|#]+)/g)].map((r) => r[1]!),
+      recipes: [...rest.join(" ").matchAll(/\[\[([^\]]+)\]\]/g)].map((r) => r[1]!),
       checked: /x/i.test(m[1] ?? ""),
       line,
       source,
