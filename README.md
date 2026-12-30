@@ -25,7 +25,7 @@ To use this build in your own vault, copy the contents of `dist/` to `<vault>/.o
 
 ## How it works
 
-Notes with a `kitchen` property open as interactive screens, however you get to them. Kitchen creates them for you, and you can move or rename them freely. New notes are created next to the ones you have, whatever folder that is, with shopping lists in a `Shopping` folder. To edit the Markdown instead, use the pencil button at the top right; **Open in Kitchen** in the note's **⋯** menu switches back. In a new vault, run **Kitchen: Plan dinners** from the command palette once to create the notes. The first one goes wherever Obsidian is set to put new notes (**Settings → Files and links**), so open a note in the folder you want if that is set to the current folder.
+Notes with a `kitchen` property open as interactive screens, however you get to them. Kitchen creates them for you, and you can move or rename them freely. New notes are created next to the ones you have, whatever folder that is, with shopping lists in a `Shopping` folder. To edit the Markdown instead, use the pencil button at the top right; **Open in Kitchen** in the note's **⋯** menu switches back. In a new vault, click the chef's hat in the left sidebar, or run **Kitchen: Plan dinners** from the command palette, to create the notes. The first one goes wherever Obsidian is set to put new notes (**Settings → Files and links**), so open a note in the folder you want if that is set to the current folder.
 
 **Recipes** are the notes in the `Recipes` folder next to your meal plan, or in the folder you choose in settings. Kitchen reads the list under the `Ingredients` heading, amount first (`400 g spaghetti`). Subheadings such as "For the sauce" are fine.
 

@@ -31,6 +31,7 @@ export default class KitchenPlugin extends Plugin {
       }));
     }));
 
+    this.addRibbonIcon("chef-hat", "Plan dinners", () => { this.open("plan").catch(notifyError); });
     this.addCommand({ id: "open-plan", name: "Plan dinners", callback: () => void this.open("plan") });
     this.addCommand({ id: "open-pantry", name: "Open pantry", callback: () => void this.open("pantry") });
     this.addCommand({
