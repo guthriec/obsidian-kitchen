@@ -14,6 +14,8 @@ type NoteScreen = { tab: Exclude<Tab, "recipes">; week?: string };
 
 /** Marks a note as Kitchen's: `kitchen: plan`, `kitchen: pantry`, or `kitchen: shopping` with a `week`. */
 const PROPERTY = "kitchen";
+/** A shopping note with this as its `week` has no list of its own: it opens the current week's. */
+const CURRENT = "current";
 const RECENT_WEEK = "kitchen-recent-week";
 
 const usualName = ({ tab, week }: NoteScreen) =>
@@ -82,10 +84,13 @@ export class KitchenStore {
    * wherever Obsidian is set to put new notes.
    */
   private newPath(screen: NoteScreen): string {
-    const home = this.home
-      ?? this.app.fileManager.getNewFileParent(this.app.workspace.getActiveFile()?.path ?? "").path;
+    const home = this.homeForNew();
     const folder = screen.tab === "shopping" ? this.latestListFolder() ?? `${home}/Shopping` : home;
     return normalizePath(`${folder}/${usualName(screen)}.md`);
+  }
+
+  private homeForNew(): string {
+    return this.home ?? this.app.fileManager.getNewFileParent(this.app.workspace.getActiveFile()?.path ?? "").path;
   }
 
   private latestListFolder(): string | null {
@@ -147,6 +152,33 @@ export class KitchenStore {
     const week = tab === "shopping" ? String(this.app.metadataCache.getFileCache(file!)?.frontmatter?.week) : undefined;
     if (week !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(week)) return null;
     return this.locate({ tab, week })?.path === path ? { tab, week } : null;
+  }
+
+  private isShortcut(file: TFile): boolean {
+    return this.kitchenProperty(file) === "shopping" && this.app.metadataCache.getFileCache(file)?.frontmatter?.week === CURRENT;
+  }
+
+  /** What to open for a note: its own screen, or the current week's list for a shortcut. Null for ordinary notes. */
+  targetFor(path: string): (Screen & { file: string | null }) | null {
+    const file = this.app.vault.getFileByPath(path);
+    if (file && this.isShortcut(file)) {
+      const screen = { tab: "shopping", week: this.thisWeek() } as const;
+      return { ...screen, file: this.locate(screen)?.path ?? null };
+    }
+    const screen = this.screenFor(path);
+    return screen && { ...screen, file: path };
+  }
+
+  /** Create a note that always opens the current week's list, unless there is one already. */
+  async createShortcut(): Promise<{ path: string; isNew: boolean }> {
+    await this.indexed();
+    const existing = this.app.vault.getMarkdownFiles().find((f) => this.isShortcut(f));
+    if (existing) return { path: existing.path, isNew: false };
+    const path = normalizePath(`${this.homeForNew()}/Grocery List.md`);
+    if (this.app.vault.getAbstractFileByPath(path)) throw new Error(`There is already a note at "${path}". Rename it and try again.`);
+    const text = "Opens the current week's shopping list in the Kitchen plugin. You can move or rename this note.\n";
+    await this.create(path, addProperties("", { [PROPERTY]: "shopping", week: CURRENT }) + text);
+    return { path, isNew: true };
   }
 
   /** The note behind a screen. The plan and pantry are created on first use; a shopping list only once dinners are planned. */

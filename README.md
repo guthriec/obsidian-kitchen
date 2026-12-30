@@ -25,7 +25,7 @@ To use this build in your own vault, copy the contents of `dist/` to `<vault>/.o
 
 ## How it works
 
-Notes with a `kitchen` property open as interactive screens, however you get to them. Kitchen creates them for you, and you can move or rename them freely. New notes are created next to the ones you have, whatever folder that is, with shopping lists in a `Shopping` folder. To edit the Markdown instead, use the pencil button at the top right; **Open in Kitchen** in the note's **⋯** menu switches back. In a new vault, click the chef's hat in the left sidebar, or run **Kitchen: Plan dinners** from the command palette, to create the notes. The first one goes wherever Obsidian is set to put new notes (**Settings → Files and links**), so open a note in the folder you want if that is set to the current folder.
+Notes with a `kitchen` property open as interactive screens, however you get to them. Kitchen creates them for you, and you can move or rename them freely. New notes are created next to the ones you have, whatever folder that is, with shopping lists in a `Shopping` folder. To call that folder something else, rename it in Obsidian: new lists go wherever the latest one is. To edit the Markdown instead, use the pencil button at the top right; **Open in Kitchen** in the note's **⋯** menu switches back. In a new vault, click the chef's hat in the left sidebar, or run **Kitchen: Plan dinners** from the command palette, to create the notes. The first one goes wherever Obsidian is set to put new notes (**Settings → Files and links**), so open a note in the folder you want if that is set to the current folder.
 
 **Recipes** are the notes in the `Recipes` folder next to your meal plan, or in the folder you choose in settings. Kitchen reads the list under the `Ingredients` heading, amount first (`400 g spaghetti`). Subheadings such as "For the sauce" are fine.
 
@@ -36,6 +36,8 @@ Notes with a `kitchen` property open as interactive screens, however you get to 
 Matching is deliberately strict: Kitchen ignores amounts, plurals, sizes (small, medium, large) and anything after a comma, and otherwise the names must be the same. When a recipe words something differently, click the ingredient and choose **Match to a pantry item…**. If the pantry doesn't have it yet, type a name there to add it. The match then counts in every recipe. It is kept in the pantry note, as in `- Rice (aka basmati rice)`, and clicking an item in the Pantry tab lets you change an item's name and its other names. If the pantry has the same thing twice, choose **Add existing item…** there to combine them. For ingredients the pantry tracks, **Show in pantry** in the same menu jumps to the entry. The shopping list has the same menu: click an item there to open it.
 
 **Shopping** combines the amounts for the week's uncooked dinners and adds everything the pantry is out of or low on under **Pantry restock**. To stop an item being listed there, remove it from the pantry. It updates itself whenever the plan, pantry or a recipe changes, keeping your ticks and anything under Extras. Lists for past weeks are left alone. A tick is cleared if the plan now needs more than you bought.
+
+For quick access, run **Kitchen: Create grocery list shortcut**. It creates a `Grocery List` note that always opens the current week's list. You can move or rename it.
 
 **After cooking**, tick the dinner in the Plan tab and Kitchen asks what's left of each pantry item it used. The pantry never changes without you choosing it. Ticking the box in the note itself doesn't ask.
 

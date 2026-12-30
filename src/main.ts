@@ -24,10 +24,10 @@ export default class KitchenPlugin extends Plugin {
       if (file instanceof TFile && this.store.isRecipe(file)) {
         menu.addItem((i) => i.setTitle("Add to a day…").setIcon("calendar-plus").setSection("action").onClick(() => void this.planRecipe(file)));
       }
-      if (!leaf || leaf.view.getViewType() !== "markdown" || !this.store.screenFor(file.path)) return;
+      if (!leaf || leaf.view.getViewType() !== "markdown" || !this.store.targetFor(file.path)) return;
       menu.addItem((i) => i.setTitle("Open in Kitchen").setIcon("chef-hat").setSection("pane").onClick(() => {
         this.asMarkdown.delete(leaf);
-        void leaf.setViewState({ type: VIEW_TYPE, state: { file: file.path }, active: true });
+        void leaf.setViewState({ type: VIEW_TYPE, state: { ...this.store.targetFor(file.path) }, active: true });
       }));
     }));
 
@@ -54,6 +54,15 @@ export default class KitchenPlugin extends Plugin {
         } catch (e) {
           notifyError(e);
         }
+      },
+    });
+
+    this.addCommand({
+      id: "create-shortcut",
+      name: "Create grocery list shortcut",
+      callback: () => {
+        this.store.createShortcut().then(({ path, isNew }) =>
+          new Notice(isNew ? `Created "${path}". It always opens the current week's list.` : `You already have a shortcut: "${path}".`), notifyError);
       },
     });
 
@@ -87,7 +96,7 @@ export default class KitchenPlugin extends Plugin {
       // Convert Kitchen notes that were already open when the plugin loaded.
       for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
         const state = leaf.getViewState();
-        if (this.store.screenFor(String(state.state?.file ?? ""))) void leaf.setViewState(state);
+        if (this.store.targetFor(String(state.state?.file ?? ""))) void leaf.setViewState(state);
       }
     });
   }
@@ -106,8 +115,8 @@ export default class KitchenPlugin extends Plugin {
       if (active && view.type === "markdown" && typeof path === "string") {
         if (plugin.asMarkdown.get(this) !== path) {
           plugin.asMarkdown.delete(this);
-          const screen = plugin.store.screenFor(path);
-          if (screen) view = { ...view, type: VIEW_TYPE, state: { file: path, ...screen } };
+          const target = plugin.store.targetFor(path);
+          if (target) view = { ...view, type: VIEW_TYPE, state: { ...target } };
         }
       }
       return original.call(this, view, eState);
