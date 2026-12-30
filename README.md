@@ -2,7 +2,15 @@
 
 Save recipes, plan the week's dinners, track your pantry and generate a shopping list. Everything is stored as plain Markdown in your vault.
 
-## Try it
+## Install
+
+1. In Obsidian, install and enable **BRAT** from Community plugins.
+2. Run **BRAT: Add a beta plugin** from the command palette and enter `guthriec/obsidian-kitchen`.
+3. Enable **Kitchen** under Community plugins, then run **Kitchen: Plan dinners** to create its notes.
+
+BRAT also installs updates when there is a new release.
+
+## Try it from source
 
 Needs Node 22.18 or later.
 
@@ -13,7 +21,7 @@ npm run build
 
 This builds the plugin and installs it in `test-vault`. In Obsidian, choose **Open folder as vault**, pick `test-vault`, and trust the author when asked. Then open `Kitchen/Meal Plan` from the file list.
 
-To use it in your own vault, copy the contents of `dist/` to `<vault>/.obsidian/plugins/kitchen/` and enable **Kitchen** under Community plugins.
+To use this build in your own vault, copy the contents of `dist/` to `<vault>/.obsidian/plugins/kitchen/` and enable **Kitchen** under Community plugins.
 
 ## How it works
 
@@ -59,3 +67,9 @@ Folders and the first day of the week can be changed in settings.
 - `npm run dev` rebuilds into the test vault on change. Reload the plugin in Obsidian to see it.
 - `npm test` runs the unit tests for `src/core/`, which has no Obsidian dependency.
 - `npm run vault:reset` restores the test vault's sample plan and pantry.
+
+To release, set the new version in `manifest.json` and `package.json`, commit, then push a matching tag such as `v0.1.1`. GitHub Actions tests and builds the plugin and publishes the release.
+
+## License
+
+MIT

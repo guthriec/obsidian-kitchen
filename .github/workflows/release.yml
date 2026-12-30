@@ -1,0 +1,38 @@
+name: Release Obsidian plugin
+
+# Pushing a tag like v0.1.0 builds the plugin and publishes a GitHub release
+# with the files Obsidian needs, which BRAT can install.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # Obsidian and BRAT go by the version in manifest.json.
+      - name: Check that the tag matches the manifest version
+        run: test "$GITHUB_REF_NAME" = "v$(jq -r .version manifest.json)"
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: true
+          files: |
+            dist/main.js
+            dist/manifest.json
+            dist/styles.css
