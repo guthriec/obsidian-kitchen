@@ -311,3 +311,13 @@ test("the week last viewed is shown again until it is over", () => {
   assert.equal(weekToShow({ week: last, current: last }, now), now, "it was current, and has ended");
   assert.equal(weekToShow({ week: next, current: last }, now), next, "planned ahead");
 });
+
+test("pantry: duplicate items can be combined", () => {
+  const md = "## Plenty\n\n- Spring onions\n\n## Low\n\n- Scallions (aka green onions)\n- Garlic\n";
+  const both = editItem(md, "spring onion", "Spring onions", ["Scallions", "green onions"], ["scallion"]);
+  assert.equal(both, "## Plenty\n\n- Spring onions (aka Scallions, green onions)\n\n## Low\n\n- Garlic\n");
+  assert.equal(statusOf(parsePantry(both), parseIngredient("4 scallions")).item?.name, "Spring onions");
+  assert.match(editItem(md, "spring onion", "Scallions", ["Spring onions"], ["scallion"]), /^## Plenty\n\n- Scallions \(aka Spring onions\)\n\n## Low\n\n- Garlic\n$/);
+  assert.equal(parsePantry(editItem(md, "spring onion", "Spring onions", [], ["scallion"])).length, 3, "taken off the list again before saving");
+  assert.throws(() => editItem(md, "spring onion", "Spring onions", ["Scallions", "Garlic"], ["scallion"]), /Garlic is already its own/);
+});

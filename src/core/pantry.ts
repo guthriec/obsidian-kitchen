@@ -123,18 +123,22 @@ export function addAlias(markdown: string, itemKey: string, alias: string): stri
   return lines.join("\n");
 }
 
-/** Rename an item and replace its other names. */
-export function editItem(markdown: string, itemKey: string, name: string, aliases: string[]): string {
+/**
+ * Rename an item and replace its other names. Items whose keys are in `combine` stop being separate
+ * if their name is now one of this item's names. This item keeps its own level.
+ */
+export function editItem(markdown: string, itemKey: string, name: string, aliases: string[], combine: string[] = []): string {
   const newName = pantryName(name);
   const newKey = nameKey(newName);
   if (!newKey) throw new Error("Give the item a name.");
   const unique = new Map(aliases.map(cleanAlias).filter(Boolean).map((a) => [nameKey(a), a]));
   unique.delete(newKey);
-  const others = parsePantry(markdown).filter((i) => i.key !== itemKey);
-  const clash = others.find((i) => i.key === newKey || unique.has(i.key));
-  if (clash) throw new Error(`${clash.name} is already its own pantry item.`);
+  const clashes = parsePantry(markdown).filter((i) => i.key !== itemKey && (i.key === newKey || unique.has(i.key)));
+  const clash = clashes.find((i) => !combine.includes(i.key));
+  if (clash) throw new Error(`${clash.name} is already its own pantry item. To combine them, use "Add existing item…".`);
+  const separate = clashes.reduce((t, i) => removeItem(t, i.key), markdown);
   // A name can only mean one item, so take these from any other item that had them.
-  const { lines, items } = scan([newKey, ...unique.keys()].reduce(removeAlias, markdown));
+  const { lines, items } = scan([newKey, ...unique.keys()].reduce(removeAlias, separate));
   const line = items.find((l) => l.item.key === itemKey);
   if (!line) throw new Error("That item is no longer in the pantry.");
   const bullet = /^\s*[-*+]\s+(?:\[.\]\s+)?/.exec(lines[line.index]!)![0];

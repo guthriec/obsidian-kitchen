@@ -1,6 +1,6 @@
 import { type App, type FuzzyMatch, FuzzySuggestModal, Modal, Notice, Setting } from "obsidian";
-import { parseIngredient } from "./core/ingredients.ts";
-import { findItem, type PantryItem, pantryName } from "./core/pantry.ts";
+import { nameKey, parseIngredient } from "./core/ingredients.ts";
+import { findItem, LEVEL_LABEL, type PantryItem, pantryName } from "./core/pantry.ts";
 import type { RecipeDraft } from "./core/recipe.ts";
 
 export function notifyError(e: unknown): void {
@@ -59,28 +59,52 @@ export class PantryPickModal extends FuzzySuggestModal<PantryChoice> {
   onChooseItem({ name, isNew }: PantryChoice) { this.onPick(name, !!isNew); }
 }
 
+type SaveItem = (name: string, aliases: string[], combine: string[]) => Promise<void>;
+
 export class EditItemModal extends Modal {
   private item: PantryItem;
-  private save: (name: string, aliases: string[]) => Promise<void>;
+  private others: PantryItem[];
+  private save: SaveItem;
 
-  constructor(app: App, item: PantryItem, save: (name: string, aliases: string[]) => Promise<void>) {
+  constructor(app: App, item: PantryItem, pantry: PantryItem[], save: SaveItem) {
     super(app);
     this.item = item;
+    this.others = pantry.filter((i) => i.key !== item.key);
     this.save = save;
   }
 
   onOpen(): void {
     let { name } = this.item;
-    let aliases = this.item.aliases.join("\n");
+    let aliases = this.item.aliases;
+    const picked = new Set<PantryItem>();
+    const listed = (i: PantryItem) => aliases.some((a) => nameKey(a) === i.key);
     this.setTitle(`Edit ${name}`);
     this.modalEl.addClass("kitchen-recipe-modal");
     new Setting(this.contentEl).setName("Name").addText((t) => t.setValue(name).onChange((v) => { name = v; }));
-    new Setting(this.contentEl).setName("Other names").setClass("kitchen-tall")
-      .setDesc("One per line. A recipe that uses any of these names counts as using this item.")
-      .addTextArea((t) => t.setValue(aliases).onChange((v) => { aliases = v; }));
+    const names = new Setting(this.contentEl).setName("Other names").setClass("kitchen-tall")
+      .setDesc("One per line. A recipe that uses any of these names counts as using this item.");
+    const warning = createDiv({ cls: "kitchen-combine", attr: { "aria-live": "polite" } });
+    const explain = () => {
+      const gone = [...picked].filter(listed).map((i) => i.name).join(", ");
+      warning.setText(gone && `Saving combines ${gone} into this item, which stays at ${LEVEL_LABEL[this.item.level]}.`);
+    };
+    names.addTextArea((t) => {
+      t.setValue(aliases.join("\n")).onChange((v) => { aliases = v.split("\n"); explain(); });
+      if (!this.others.length) return;
+      names.addButton((b) => b.setButtonText("Add existing item…").onClick(() => {
+        const choices = this.others.filter((i) => !listed(i));
+        new PickModal(this.app, `${this.item.name} is the same as…`, choices, (i) => [i.name, ...i.aliases].join(", "), (i) => {
+          picked.add(i);
+          aliases = [...aliases, i.name, ...i.aliases].filter((a) => a.trim());
+          t.setValue(aliases.join("\n"));
+          explain();
+        }).open();
+      }));
+    });
+    this.contentEl.append(warning);
     new Setting(this.contentEl).addButton((b) => b.setButtonText("Save").setCta().onClick(async () => {
       try {
-        await this.save(name, aliases.split("\n"));
+        await this.save(name, aliases, [...picked].map((i) => i.key));
         this.close();
       } catch (e) {
         notifyError(e);

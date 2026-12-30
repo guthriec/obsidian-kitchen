@@ -488,7 +488,7 @@ export class KitchenView extends FileView {
       const query = text.toLowerCase();
       list.empty();
       this.renderPantryItems(list, data.pantry.filter((i) =>
-        i === existing || [i.name, ...i.aliases].some((n) => n.toLowerCase().includes(query))), !!data.pantry.length);
+        i === existing || [i.name, ...i.aliases].some((n) => n.toLowerCase().includes(query))), data.pantry);
     };
     input.oninput = () => { this.drafts["pantry"] = input.value; draw(); };
     form.onsubmit = (e) => {
@@ -504,10 +504,10 @@ export class KitchenView extends FileView {
     draw();
   }
 
-  private renderPantryItems(root: HTMLElement, shown: PantryItem[], hasItems: boolean) {
+  private renderPantryItems(root: HTMLElement, shown: PantryItem[], pantry: PantryItem[]) {
     if (!shown.length) {
       root.createDiv({ cls: "kitchen-empty" }).createEl("p", {
-        text: hasItems ? "Not in your pantry yet." : "Your pantry is empty. Add what you keep at home, such as rice, olive oil or eggs.",
+        text: pantry.length ? "Not in your pantry yet." : "Your pantry is empty. Add what you keep at home, such as rice, olive oil or eggs.",
       });
     }
     for (const level of LEVELS) {
@@ -519,8 +519,8 @@ export class KitchenView extends FileView {
         row.toggleClass("is-highlighted", item.key === this.highlight);
         const name = row.createEl("button", { cls: "kitchen-row-button", attr: { "data-focus": `edit-${item.key}` } });
         const text = name.createDiv({ cls: "kitchen-row-name", text: item.name });
-        name.onclick = () => new EditItemModal(this.app, item, (n, aliases) =>
-          this.store.editPantry((t) => editItem(t, item.key, n, aliases))).open();
+        name.onclick = () => new EditItemModal(this.app, item, pantry, (n, aliases, combine) =>
+          this.store.editPantry((t) => editItem(t, item.key, n, aliases, combine))).open();
         if (item.aliases.length) text.createDiv({ cls: "kitchen-muted", text: `Also matches: ${item.aliases.join(", ")}` });
         segmented(row, item.name, LEVEL_CHOICES, item.level, (v) => this.run(() => this.store.editPantry((t) => setLevel(t, item.name, v))));
         this.iconButton(row, "trash-2", `Remove ${item.name}`, () => this.run(() => this.store.editPantry((t) => removeItem(t, item.key))));
