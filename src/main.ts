@@ -157,14 +157,14 @@ export default class KitchenPlugin extends Plugin {
 
   /** Ask which day to cook a recipe, from today to the end of the coming week. */
   async planRecipe(file: TFile) {
-    const { meals } = await this.store.load();
+    const { meals, notes } = await this.store.load();
     const today = toIso(new Date());
     const end = addDays(this.store.nextWeek(), 7);
     const days: string[] = [];
     for (let day = today; day < end; day = addDays(day, 1)) days.push(day);
     const name = (day: string) => formatDate(day, { weekday: "long", day: "numeric", month: "short" });
     const label = (day: string) => {
-      const planned = meals.filter((m) => m.date === day).map((m) => m.title).join(", ");
+      const planned = [...meals, ...notes].filter((m) => m.date === day).map((m) => m.title).join(", ");
       return `${name(day)}${day === today ? " (today)" : ""}${planned ? ` · ${planned}` : ""}`;
     };
     new PickModal(this.app, `Cook ${file.basename} on…`, days, label, (day) => {

@@ -4,11 +4,11 @@ import { formatNumber, type Ingredient, nameKey, parseIngredient } from "./core/
 import {
   addAlias, editItem, findItem, type Level, LEVEL_LABEL, LEVELS, type PantryItem, pantryName, removeAlias, removeItem, setLevel, type Status, statusOf,
 } from "./core/pantry.ts";
-import { addMeal, removeMeal, setCooked, setScale } from "./core/plan.ts";
+import { addMeal, addNote, editNote, type Meal, removeMeal, removeMeals, setCooked, setIngredients, setScale } from "./core/plan.ts";
 import { addExtra, type ParsedLine, removeLines, type Section, SECTION_TITLE, setChecked } from "./core/shopping.ts";
 import type KitchenPlugin from "./main.ts";
-import { EditItemModal, notifyError, PantryPickModal, PickModal, ReviewModal, segmented } from "./modals.ts";
-import type { KitchenData, PlannedMeal, Recipe, Tab } from "./store.ts";
+import { EditItemModal, notifyError, PantryPickModal, PickModal, ReviewModal, segmented, TextModal } from "./modals.ts";
+import type { KitchenData, LooseIngredient, PlannedMeal, Recipe, Tab } from "./store.ts";
 
 export const VIEW_TYPE = "kitchen-view";
 const TABS: [Tab, string, string][] = [
@@ -171,12 +171,72 @@ export class KitchenView extends FileView {
       const head = day.createDiv({ cls: "kitchen-day-head" });
       head.createEl("h4", { text: formatDate(date, { weekday: "long" }) });
       head.createSpan({ cls: "kitchen-muted", text: date === today ? "Today" : formatDate(date, { day: "numeric", month: "short" }) });
+      for (const note of data.notes.filter((n) => n.date === date)) this.renderNote(day, note);
       for (const meal of data.meals.filter((m) => m.date === date)) this.renderMeal(day, meal, data);
-      const add = day.createEl("button", { cls: "kitchen-add-dinner", attr: { "data-focus": `add-${date}` } });
+      const loose = data.loose.filter((l) => l.date === date);
+      if (loose.length) this.renderLoose(day, date, loose, data.pantry);
+      const bar = day.createDiv({ cls: "kitchen-day-add" });
+      const add = bar.createEl("button", { cls: "kitchen-add-dinner", attr: { "data-focus": `add-${date}` } });
       setIcon(add.createSpan(), "plus");
       add.createSpan({ text: "Add dinner" });
       add.onclick = () => this.pickRecipe(data, date);
+      const name = formatDate(date, { weekday: "long" });
+      this.iconButton(bar, "carrot", `${loose.length ? "Edit" : "Add"} ingredients for ${name}`, () => this.editLoose(date, loose));
+      this.iconButton(bar, "sticky-note", `Add a note to ${name}`, () => this.askNote(`Note for ${name}`, "", (t, v) => addNote(t, date, v)));
     }
+  }
+
+  private askNote(title: string, value: string, change: (plan: string, text: string) => string) {
+    new TextModal(this.app, {
+      title, value, desc: "You can link to other notes with [[ ]].", placeholder: "Eating out",
+      save: (v) => this.run(() => this.store.editPlan((t) => change(t, v))),
+    }).open();
+  }
+
+  private renderNote(parent: HTMLElement, note: Meal) {
+    const row = parent.createDiv({ cls: "kitchen-note" });
+    const text = row.createDiv({ cls: "kitchen-note-text" });
+    const edit = () => this.askNote("Edit note", note.text, (t, v) => editNote(t, note, v));
+    text.onclick = edit;
+    for (const part of note.text.split(/(\[\[[^\]]+\]\])/)) {
+      const [, target, alias] = /^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]$/.exec(part) ?? [];
+      if (!target) {
+        text.appendText(part);
+        continue;
+      }
+      const link = text.createEl("a", { text: alias ?? target.split("/").pop()!, href: "#" });
+      link.onclick = (e) => { e.preventDefault(); e.stopPropagation(); this.openNote(target, e); };
+    }
+    this.iconButton(row, "pencil", `Edit note "${note.title}"`, edit);
+    this.iconButton(row, "x", `Remove note "${note.title}"`, () => this.run(() => this.store.editPlan((t) => removeMeal(t, note))));
+  }
+
+  private editLoose(date: string, loose: LooseIngredient[]) {
+    new TextModal(this.app, {
+      title: `Ingredients for ${formatDate(date, { weekday: "long" })}`, multiline: true, value: loose.map((l) => l.title).join("\n"),
+      desc: "For anything you're having without a recipe. One per line, amount first.", placeholder: "2 salmon fillets\n1 bag salad",
+      save: (v) => this.run(() => this.store.editPlan((t) => setIngredients(t, date, v))),
+    }).open();
+  }
+
+  /** A day's separate ingredients, on one card that works like a dinner's. */
+  private renderLoose(parent: HTMLElement, date: string, loose: LooseIngredient[], pantry: PantryItem[]) {
+    const day = formatDate(date, { weekday: "long" });
+    const cooked = loose.every((l) => l.cooked);
+    const card = parent.createDiv({ cls: "kitchen-meal" });
+    card.toggleClass("is-cooked", cooked);
+    const head = card.createDiv({ cls: "kitchen-meal-head" });
+    const box = head.createEl("input", { type: "checkbox", attr: { "aria-label": `${day}'s ingredients used`, "data-focus": `used-${date}` } });
+    box.checked = cooked;
+    box.onchange = () => this.run(async () => {
+      await this.store.editPlan((t) => loose.reduce((text, l) => setCooked(text, l, box.checked), t));
+      const used = loose.filter((l) => !l.cooked).flatMap((l) => l.ingredients);
+      if (box.checked) this.reviewUsed(`You used ${day}'s ingredients`, used, pantry);
+    });
+    head.createSpan({ cls: "kitchen-meal-name", text: "Ingredients" });
+    this.iconButton(head, "x", `Remove ${day}'s ingredients`, () => this.run(() => this.store.editPlan((t) => removeMeals(t, loose))));
+    if (cooked) card.createDiv({ cls: "kitchen-muted", text: loose.map((l) => l.title).join(", ") });
+    else this.renderIngredients(card, loose.filter((l) => !l.cooked).flatMap((l) => l.ingredients), pantry);
   }
 
   private pickRecipe(data: KitchenData, date: string) {
@@ -203,7 +263,7 @@ export class KitchenView extends FileView {
     box.checked = meal.cooked;
     box.onchange = () => this.run(async () => {
       await this.store.editPlan((t) => setCooked(t, meal, box.checked));
-      if (box.checked) this.reviewUsed(meal, data.pantry);
+      if (box.checked) this.reviewUsed(`You cooked ${meal.title}`, meal.ingredients ?? [], data.pantry);
     });
     const { recipe } = meal;
     if (recipe) {
@@ -214,12 +274,10 @@ export class KitchenView extends FileView {
 
     if (meal.cooked) return;
     if (!recipe || !meal.ingredients) {
-      if (meal.link) {
-        card.createDiv({
-          cls: "kitchen-muted",
-          text: recipe ? "Add an Ingredients heading to this recipe to check it against the pantry." : "This recipe note no longer exists.",
-        });
-      }
+      card.createDiv({
+        cls: "kitchen-muted",
+        text: recipe ? "Add an Ingredients heading to this recipe to check it against the pantry." : "This recipe note no longer exists.",
+      });
       return;
     }
     this.renderScale(card, meal, recipe.servings);
@@ -315,17 +373,17 @@ export class KitchenView extends FileView {
   }
 
   /** After cooking, ask what happened to each pantry item the recipe used. */
-  private reviewUsed(meal: PlannedMeal, pantry: PantryItem[]) {
+  private reviewUsed(title: string, ingredients: Ingredient[], pantry: PantryItem[]) {
     const used = new Map<string, PantryItem>();
-    for (const ing of meal.ingredients ?? []) {
+    for (const ing of ingredients) {
       const { item, status } = statusOf(pantry, ing);
       if (item && status !== "shop") used.set(item.key, item);
     }
     if (!used.size) return;
     const items = [...used.values()];
     new ReviewModal<Level | "remove">(this.app, {
-      title: `You cooked ${meal.title}`,
-      intro: "How much is left of the pantry items it used? Out keeps an item in your pantry list; Remove deletes it.",
+      title,
+      intro: "How much is left of the pantry items this used? Out keeps an item in your pantry list; Remove deletes it.",
       choices: [...LEVEL_CHOICES, { value: "remove", label: "Remove" }],
       rows: items.map((i) => ({ label: i.name, value: i.level })),
       save: (values) => this.store.editPantry((text) => items.reduce((t, item, i) => {

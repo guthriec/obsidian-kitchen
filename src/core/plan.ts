@@ -1,11 +1,23 @@
 import { weekday } from "./dates.ts";
 import { stripMarkdown, toNumber } from "./ingredients.ts";
 
+/**
+ * - `recipe`: `- [ ] [[Curry]]`
+ * - `ingredient`: `- [ ] 2 salmon fillets`, something to buy or use without a recipe
+ * - `note`: `- Eating out`, any bullet without a checkbox
+ */
+export type EntryKind = "recipe" | "ingredient" | "note";
+
 export interface Meal {
+  kind: EntryKind;
   date: string;
-  /** Link target of the recipe, or null for a plain-text entry such as "Leftovers". */
+  /** Link target of the recipe. Null for ingredients and notes. */
   link: string | null;
   title: string;
+  /** Everything after the bullet and checkbox. */
+  text: string;
+  /** A bare `- [[Curry]]`, typed by hand. It could also be a note that is only a link. */
+  bare: boolean;
   cooked: boolean;
   /** How much of the recipe to make; written after the link as "×1.5". */
   scale: number;
@@ -18,6 +30,7 @@ export const EMPTY_PLAN = "# Meal plan\n";
 
 const dateHeading = (line: string) => /^#{1,6}\s+(\d{4}-\d{2}-\d{2})\b/.exec(line)?.[1];
 const SCALE = /(\]\])\s*[×x]\s*(\d[\d./]*)/;
+const ONLY_LINK = /^\[\[[^\]]+\]\](?:\s*[×x]\s*\d[\d./]*)?$/;
 const isHeading = (line: string) => /^#{1,6}\s/.test(line);
 
 export function parsePlan(markdown: string): Meal[] {
@@ -27,9 +40,13 @@ export function parsePlan(markdown: string): Meal[] {
     if (isHeading(source)) date = dateHeading(source);
     const m = /^\s*[-*+]\s+(?:\[(.)\]\s+)?(\S.*)$/.exec(source);
     if (!m || !date) return;
-    const link = /\[\[([^\]|#]+)/.exec(m[2]!)?.[1]?.trim() ?? null;
-    const title = link ? link.split("/").pop()! : stripMarkdown(m[2]!);
-    meals.push({ date, link, title, cooked: /x/i.test(m[1] ?? ""), scale: scaleOf(source), line, source });
+    const text = m[2]!.trim();
+    const bare = m[1] === undefined;
+    const isRecipe = bare ? ONLY_LINK.test(text) : text.includes("[[");
+    const link = isRecipe ? /\[\[([^\]|#]+)/.exec(text)?.[1]?.trim() ?? null : null;
+    const kind = link ? "recipe" : bare ? "note" : "ingredient";
+    const title = link ? link.split("/").pop()! : stripMarkdown(text);
+    meals.push({ kind, date, link, title, text, bare, cooked: /x/i.test(m[1] ?? ""), scale: scaleOf(source), line, source });
   });
   return meals;
 }
@@ -40,8 +57,39 @@ function scaleOf(source: string): number {
 }
 
 export function addMeal(markdown: string, date: string, link: string): string {
+  return addEntry(markdown, date, `- [ ] [[${link}]]`);
+}
+
+const BULLET = /^\s*(?:[-*+]\s+)?(?:\[.\]\s*)?/;
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+/** A note must not start like a checkbox, or it would be read as an ingredient. */
+const noteText = (text: string) => oneLine(text).replace(BULLET, "");
+
+export function addNote(markdown: string, date: string, text: string): string {
+  const note = noteText(text);
+  return note ? addEntry(markdown, date, `- ${note}`) : markdown;
+}
+
+/** Change a note's text. Clearing it removes the note. */
+export function editNote(markdown: string, note: Meal, text: string): string {
+  const clean = noteText(text);
+  return editMeal(markdown, note, (l) => (clean ? [`${/^\s*[-*+]\s+/.exec(l)![0]}${clean}`] : []));
+}
+
+/** Set a day's separate ingredients, one per line of `text`. Lines that stay the same keep their place and tick. */
+export function setIngredients(markdown: string, date: string, text: string): string {
+  const wanted = text.split("\n").map((l) => oneLine(stripMarkdown(l.replace(BULLET, "")).replace(/[[\]]/g, ""))).filter(Boolean);
+  const drop = parsePlan(markdown).filter((m) => {
+    if (m.kind !== "ingredient" || m.date !== date) return false;
+    const at = wanted.indexOf(m.title);
+    if (at >= 0) wanted.splice(at, 1);
+    return at < 0;
+  });
+  return wanted.reduce((t, line) => addEntry(t, date, `- [ ] ${line}`), removeMeals(markdown, drop));
+}
+
+function addEntry(markdown: string, date: string, entry: string): string {
   const lines = markdown.trimEnd().split("\n");
-  const entry = `- [ ] [[${link}]]`;
   const start = lines.findIndex((l) => dateHeading(l) === date);
   if (start >= 0) {
     let end = lines.findIndex((l, i) => i > start && isHeading(l));
@@ -66,6 +114,11 @@ function editMeal(markdown: string, meal: Meal, edit: (line: string) => string[]
 
 export function removeMeal(markdown: string, meal: Meal): string {
   return editMeal(markdown, meal, () => []);
+}
+
+export function removeMeals(markdown: string, meals: Meal[]): string {
+  // From the bottom up, so that the remaining line numbers stay right.
+  return [...meals].sort((a, b) => b.line - a.line).reduce(removeMeal, markdown);
 }
 
 export function setCooked(markdown: string, meal: Meal, cooked: boolean): string {

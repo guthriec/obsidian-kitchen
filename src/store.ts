@@ -1,7 +1,7 @@
 import { type App, normalizePath, type TFile, TFolder } from "obsidian";
 import { addDays, startOfWeek, toIso } from "./core/dates.ts";
 import { addProperties, splitFrontmatter } from "./core/frontmatter.ts";
-import { type Ingredient, scaleIngredient } from "./core/ingredients.ts";
+import { type Ingredient, parseIngredientLine, scaleIngredient } from "./core/ingredients.ts";
 import { EMPTY_PANTRY, type PantryItem, parsePantry } from "./core/pantry.ts";
 import { EMPTY_PLAN, type Meal, parsePlan } from "./core/plan.ts";
 import { parseRecipe, parseServings, type RecipeDraft, renderRecipe } from "./core/recipe.ts";
@@ -34,10 +34,15 @@ export interface PlannedMeal extends Meal {
   ingredients: Ingredient[] | null;
 }
 
+export interface LooseIngredient extends Meal { ingredients: Ingredient[] }
+
 export interface KitchenData {
   recipes: Recipe[];
   pantry: PantryItem[];
   meals: PlannedMeal[];
+  /** Ingredients planned for a day without a recipe. */
+  loose: LooseIngredient[];
+  notes: Meal[];
 }
 
 /** All reading and writing of the Markdown notes that hold Kitchen's data. */
@@ -177,20 +182,32 @@ export class KitchenStore {
     recipes.sort((a, b) => a.name.localeCompare(b.name));
     const planPath = this.planPath;
     const byPath = new Map(recipes.map((r) => [r.file.path, r]));
-    const meals = await Promise.all(parsePlan(plan ?? "").map(async (meal) => {
+    const entries = parsePlan(plan ?? "");
+    const linked = await Promise.all(entries.filter((e) => e.kind === "recipe").map(async (meal) => {
       const file = meal.link ? this.app.metadataCache.getFirstLinkpathDest(meal.link, planPath) : null;
       // A linked note outside the recipes folder still works as a recipe.
       const recipe = file ? (byPath.get(file.path) ?? await this.readRecipe(file)) : null;
       return { ...meal, recipe, ingredients: recipe?.ingredients?.map((i) => scaleIngredient(i, meal.scale)) ?? null };
     }));
-    return { recipes, pantry: parsePantry(pantry ?? ""), meals };
+    // A bullet that is only a link is a recipe if the linked note is one, and otherwise a note.
+    const isNote = (m: PlannedMeal) => m.bare && !m.recipe?.ingredients;
+    return {
+      recipes,
+      pantry: parsePantry(pantry ?? ""),
+      meals: linked.filter((m) => !isNote(m)),
+      loose: entries.filter((e) => e.kind === "ingredient").map((e) => ({ ...e, ingredients: parseIngredientLine(e.title) })),
+      notes: [...entries.filter((e) => e.kind === "note"), ...linked.filter(isNote)].sort((a, b) => a.line - b.line),
+    };
   }
 
   private render(data: KitchenData, week: string, existing: string): string {
     const end = addDays(week, 7);
-    const planned = data.meals
-      .filter((m) => m.date >= week && m.date < end && !m.cooked)
-      .flatMap((m) => (m.ingredients ? [{ link: m.link!, ingredients: m.ingredients }] : []));
+    const toCook = (m: Meal) => m.date >= week && m.date < end && !m.cooked;
+    const planned = data.meals.filter(toCook).flatMap((m) => (m.ingredients ? [{ link: m.link!, ingredients: m.ingredients }] : []));
+    // Separate ingredients come from the plan itself, so that is what the list links to.
+    const plan = this.locate({ tab: "plan" });
+    const loose = data.loose.filter(toCook).flatMap((l) => l.ingredients);
+    if (plan && loose.length) planned.push({ link: this.app.metadataCache.fileToLinktext(plan, ""), ingredients: loose });
     return renderShopping(week, buildShopping(planned, data.pantry), data.pantry, existing);
   }
 
@@ -210,7 +227,7 @@ export class KitchenStore {
       await this.indexed();
       const data = await this.load();
       const { firstDay } = this.settings();
-      const planned = data.meals.filter((m) => !m.cooked && m.ingredients).map((m) => startOfWeek(m.date, firstDay));
+      const planned = [...data.meals, ...data.loose].filter((m) => !m.cooked && m.ingredients).map((m) => startOfWeek(m.date, firstDay));
       const listed = this.app.vault.getMarkdownFiles().flatMap((f) => {
         const { tab, week } = this.screenFor(f.path) ?? {};
         return tab === "shopping" && week === startOfWeek(week!, firstDay) ? [week!] : [];

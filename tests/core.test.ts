@@ -4,7 +4,7 @@ import { addDays, startOfWeek, weekDates } from "../src/core/dates.ts";
 import { addProperties, splitFrontmatter } from "../src/core/frontmatter.ts";
 import { covers, nameKey, parseIngredient, parseIngredientLine, scaleIngredient, totalAmount } from "../src/core/ingredients.ts";
 import { addAlias, editItem, EMPTY_PANTRY, findItem, pantryName, parsePantry, removeAlias, removeItem, setLevel, statusOf } from "../src/core/pantry.ts";
-import { addMeal, EMPTY_PLAN, parsePlan, removeMeal, setCooked, setScale } from "../src/core/plan.ts";
+import { addMeal, addNote, editNote, setIngredients, EMPTY_PLAN, parsePlan, removeMeal, setCooked, setScale } from "../src/core/plan.ts";
 import { parseRecipe, parseServings, renderRecipe } from "../src/core/recipe.ts";
 import { addExtra, buildShopping, parseShopping, removeLines, renderShopping, setChecked } from "../src/core/shopping.ts";
 
@@ -277,4 +277,28 @@ test("pantry: an item's name and other names can be edited", () => {
   assert.throws(() => editItem(md, "rice", "Garlic", []), /already its own/);
   assert.throws(() => editItem(md, "rice", "Rice", ["garlic"]), /already its own/);
   assert.throws(() => editItem(md, "rice", " ", []), /Give the item a name/);
+});
+
+test("plan: notes and separate ingredients sit alongside recipes", () => {
+  const day = "2027-01-04";
+  const show = (t: string) => parsePlan(t).map((e) => [e.kind, e.title, e.cooked]);
+  let md = addNote(addMeal(EMPTY_PLAN, day, "Curry"), day, "  Mum visiting,\nsee [[Party plan]] ");
+  md = setIngredients(md, day, "- 2 salmon fillets\n\n1 bag salad\n");
+  assert.match(md, /- \[ \] \[\[Curry\]\]\n- Mum visiting, see \[\[Party plan\]\]\n- \[ \] 2 salmon fillets\n- \[ \] 1 bag salad\n/);
+  assert.deepEqual(parsePlan(md).map((e) => e.kind), ["recipe", "note", "ingredient", "ingredient"]);
+  assert.equal(parsePlan(md)[1]!.link, null);
+
+  md = setCooked(md, parsePlan(md)[2]!, true);
+  md = setIngredients(md, day, "2 salmon fillets\n1 lemon");
+  assert.deepEqual(show(md).slice(2), [["ingredient", "2 salmon fillets", true], ["ingredient", "1 lemon", false]]);
+  assert.equal(setIngredients(md, "2027-01-05", ""), md, "other days are left alone");
+  assert.deepEqual(show(setIngredients(md, day, "")).map(([kind]) => kind), ["recipe", "note"]);
+
+  assert.equal(parsePlan(editNote(md, parsePlan(md)[1]!, "[ ] Eating out"))[1]!.kind, "note");
+  assert.deepEqual(show(editNote(md, parsePlan(md)[1]!, "Eating out"))[1], ["note", "Eating out", false]);
+  assert.equal(parsePlan(editNote(md, parsePlan(md)[1]!, " ")).length, 3);
+  assert.deepEqual(
+    parsePlan(`## ${day}\n- [[Curry]] ×2\n- [[Curry]] leftovers\n- [ ] [[Curry]] with rice`).map((e) => [e.kind, e.bare]),
+    [["recipe", true], ["note", true], ["recipe", false]],
+  );
 });

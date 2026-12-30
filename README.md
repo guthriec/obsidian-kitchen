@@ -29,7 +29,7 @@ Notes with a `kitchen` property open as interactive screens, however you get to 
 
 **Recipes** are the notes in the `Recipes` folder next to your meal plan, or in the folder you choose in settings. Kitchen reads the list under the `Ingredients` heading, amount first (`400 g spaghetti`). Subheadings such as "For the sauce" are fine.
 
-**Plan** shows one calendar week, opening on the coming one. Add any number of recipes to each day. Every recipe lists what to buy and what comes from the pantry. Scale a dinner with − and +, or type the servings you want; its ingredients and the shopping list follow. Servings come from the recipe's `servings` property. You can also start from a recipe: the calendar button on its card in the Recipes tab, or at the top of its note, adds it to a day.
+**Plan** shows one calendar week, opening on the coming one. Add any number of recipes to each day. Every recipe lists what to buy and what comes from the pantry. Scale a dinner with − and +, or type the servings you want; its ingredients and the shopping list follow. Servings come from the recipe's `servings` property. You can also start from a recipe: the calendar button on its card in the Recipes tab, or at the top of its note, adds it to a day. The buttons next to **Add dinner** add ingredients without a recipe, which are checked against the pantry and shopped for in the same way, or a note such as "Eating out".
 
 **Pantry** items are Plenty, Low or Out. Plenty and Low count as available; Out or untracked means a shop. Each recipe is checked on its own, so two dinners can rely on the same item.
 
@@ -53,7 +53,7 @@ The template is selected automatically on recipe pages. Recipes whose method is 
 
 | Properties | Usual name | Format |
 | --- | --- | --- |
-| `kitchen: plan` | `Meal Plan.md` | `## 2027-01-04 Monday`, then `- [ ] [[Recipe]]`. `[x]` means cooked, and `×1.5` after the link scales the recipe. |
+| `kitchen: plan` | `Meal Plan.md` | `## 2027-01-04 Monday`, then `- [ ] [[Recipe]]`. `[x]` means cooked, and `×1.5` after the link scales the recipe. `- [ ] 2 salmon fillets` is an ingredient without a recipe, and a bullet without a checkbox is a note. |
 | `kitchen: pantry` | `Pantry.md` | Items under `## Plenty`, `## Low` and `## Out`. `- Rice (aka basmati rice)` adds another name. |
 | `kitchen: shopping` and `week: 2027-01-04` | `Shopping/Week of 2027-01-04.md` | A checklist you can also use on your phone. |
 

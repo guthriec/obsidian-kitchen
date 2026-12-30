@@ -89,6 +89,37 @@ export class EditItemModal extends Modal {
   }
 }
 
+/** Ask for some text: one line, or several when `multiline` is set. */
+export class TextModal extends Modal {
+  private opts: { title: string; desc: string; value?: string; placeholder: string; multiline?: boolean; save: (value: string) => void };
+
+  constructor(app: App, opts: TextModal["opts"]) {
+    super(app);
+    this.opts = opts;
+  }
+
+  onOpen(): void {
+    const { title, desc, value = "", placeholder, multiline, save } = this.opts;
+    this.setTitle(title);
+    this.modalEl.addClass("kitchen-recipe-modal");
+    const submit = () => {
+      this.close();
+      save(input.value);
+    };
+    const row = new Setting(this.contentEl).setClass("kitchen-tall").setDesc(desc);
+    const attrs = { placeholder, attr: { "aria-label": title } };
+    const input: HTMLElement & { value: string } = multiline ? row.controlEl.createEl("textarea", attrs) : row.controlEl.createEl("input", attrs);
+    input.value = value;
+    input.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || e.isComposing || (multiline && !e.metaKey && !e.ctrlKey)) return;
+      e.preventDefault();
+      submit();
+    });
+    new Setting(this.contentEl).addButton((b) => b.setButtonText("Save").setCta().onClick(submit));
+    input.focus();
+  }
+}
+
 export class NewRecipeModal extends Modal {
   private name = "";
   private draft: RecipeDraft = { servings: "", source: "", ingredients: "", method: "" };
