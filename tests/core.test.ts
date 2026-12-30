@@ -25,10 +25,10 @@ const cases: [string, number | null, string | null, string][] = [
   ["1/2 tsp salt", 0.5, "tsp", "salt"],
   ["2-3 cloves garlic", 3, "clove", "garlic"],
   ["4 garlic cloves, crushed", 4, "clove", "garlic"],
-  ["1 tin chopped tomatoes", 1, "tin", "tinned chopped tomato"],
-  ["400g tin chopped tomatoes", 1, "tin", "tinned chopped tomato"],
-  ["2 x 400g tins chopped tomatoes", 2, "tin", "tinned chopped tomato"],
-  ["1 (400g) can chickpeas", 1, "tin", "tinned chickpea"],
+  ["1 tin chopped tomatoes", 1, "can", "canned chopped tomato"],
+  ["400g tin chopped tomatoes", 1, "can", "canned chopped tomato"],
+  ["2 x 400g tins chopped tomatoes", 2, "can", "canned chopped tomato"],
+  ["1 (400g) can chickpeas", 1, "can", "canned chickpea"],
   ["2 x 150g salmon fillets", 300, "g", "salmon fillet"],
   ["1,5 kg potatoes", 1.5, "kg", "potato"],
   ["1,000 g flour", 1000, "g", "flour"],
@@ -210,7 +210,7 @@ test("shopping: a tick carries over when its item is matched to the pantry", () 
 
 test("pantry: items are saved under the stripped name shown in the preview", () => {
   assert.equal(pantryName("2 large onions, finely diced"), "Onions");
-  assert.equal(pantryName("400g tin chickpeas"), "Tinned chickpeas");
+  assert.equal(pantryName("400g tin chickpeas"), "Canned chickpeas");
   assert.match(setLevel(EMPTY_PANTRY, "2 large onions, finely diced", "plenty"), /## Plenty\n\n- Onions\n/);
 });
 
@@ -272,8 +272,20 @@ test("shopping: a list survives its plan, pantry or a recipe going missing for a
   }
 });
 
+test("shopping: says cans, and still understands lists and skips that say tins", () => {
+  const sauce = parseIngredientLine("3 (8 oz) cans tomato sauce");
+  const planned = [{ link: "Chili", ingredients: sauce }];
+  const old = "# Shopping for the week of 2027-01-04\n\n## To buy\n\n- [x] Tinned tomato sauce · 3 tins · [[Chili]]\n\n## Extras\n";
+  const lines = parseShopping(renderShopping("2027-01-04", buildShopping(planned, []), [], old));
+  assert.deepEqual(lines.map((l) => [l.name, l.checked]), [["Canned tomato sauce", true]]);
+  assert.match(renderShopping("2027-01-04", buildShopping(planned, []), []), /- \[ \] Canned tomato sauce · 3 cans · \[\[Chili\]\]/);
+  const [meal] = parsePlan("## 2027-01-04\n\n- [ ] [[Chili]] (not buying: tinned tomato sauce)\n");
+  assert.equal(isNotBuying(meal!, sauce[0]!), true);
+  assert.equal(statusOf(parsePantry("## Plenty\n\n- Tinned tomato sauce\n"), sauce[0]!).status, "pantry");
+});
+
 test("shopping: scaling down keeps a tick, scaling up clears it", () => {
-  assert.equal(covers("1⅓ kg + 1 tin", "900 g"), true);
+  assert.equal(covers("1⅓ kg + 1 can", "900 g"), true);
   assert.equal(covers("900 g", "1 kg"), false);
   assert.equal(covers("2 tins", "2 tins + 100 g"), false);
   const ings = ["2 leeks", "1 kg flour"].map(parseIngredient);

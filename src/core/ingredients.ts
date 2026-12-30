@@ -22,14 +22,14 @@ const UNITS: Record<string, { family: string; factor: number; aliases: string[] 
 };
 const COUNT_UNITS = [
   "cup", "clove", "bunch", "handful", "pinch", "dash", "slice", "stick", "sprig", "stalk", "head", "piece",
-  "knob", "cube", "bulb", "thumb", "block", "tin", "jar", "packet", "bottle", "bag", "box", "carton", "tub",
+  "knob", "cube", "bulb", "thumb", "block", "can", "jar", "packet", "bottle", "bag", "box", "carton", "tub",
 ];
-const CONTAINERS = new Set(["tin", "jar", "packet", "bottle", "bag", "box", "carton", "tub", "block"]);
+const CONTAINERS = new Set(["can", "jar", "packet", "bottle", "bag", "box", "carton", "tub", "block"]);
 
 const unitByAlias = new Map<string, string>();
 for (const [unit, { aliases }] of Object.entries(UNITS)) for (const a of aliases) unitByAlias.set(a, unit);
 for (const unit of COUNT_UNITS) unitByAlias.set(unit, unit).set(pluralUnit(unit), unit);
-for (const a of ["can", "cans"]) unitByAlias.set(a, "tin");
+for (const a of ["tin", "tins"]) unitByAlias.set(a, "can");
 for (const a of ["pack", "packs", "package", "packages", "pkg"]) unitByAlias.set(a, "packet");
 
 /**
@@ -37,7 +37,7 @@ for (const a of ["pack", "packs", "package", "packages", "pkg"]) unitByAlias.set
  * click, but a wrong one means something doesn't get bought ("toasted sesame oil" isn't "sesame oil").
  */
 const SIZES = new Set(["small", "medium", "large"]);
-const TINNED = new Set(["tin", "tins", "tinned", "can", "cans", "canned"]);
+const CANNED = new Set(["can", "cans", "canned", "tin", "tins", "tinned"]);
 
 const NUMBER_WORDS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, half: 0.5 };
 const FRACTIONS: Record<string, string> = {
@@ -75,10 +75,10 @@ export function nameKey(name: string): string {
     .normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
     .replace(/\([^)]*\)/g, " ").replace(/['’]/g, "").replace(/[^\p{L}\p{N}%]+/gu, " ")
     .trim().split(" ");
-  const tinned = words.length > 1 && words.some((w) => TINNED.has(w));
-  const rest = words.filter((w) => !isSize(w) && !(tinned && TINNED.has(w)));
+  const canned = words.length > 1 && words.some((w) => CANNED.has(w));
+  const rest = words.filter((w) => !isSize(w) && !(canned && CANNED.has(w)));
   const key = (rest.length ? rest : words).map(singular).join(" ");
-  return tinned ? `tinned ${key}` : key;
+  return canned ? `canned ${key}` : key;
 }
 
 export function stripMarkdown(s: string): string {
@@ -129,7 +129,7 @@ export function parseIngredient(line: string): Ingredient {
   }
 
   if (qty !== null) {
-    // "2 x 400g tins tomatoes" is 2 tins, but "2 x 150g salmon fillets" is 300 g.
+    // "2 x 400g cans tomatoes" is 2 cans, but "2 x 150g salmon fillets" is 300 g.
     const pack = /^[x×]\s*(?=\d)/i.exec(text);
     const size = pack ? QTY.exec(text.slice(pack[0].length)) : null;
     let count = 1;
@@ -159,7 +159,7 @@ export function parseIngredient(line: string): Ingredient {
     name = unit ?? raw;
     unit = null;
   }
-  if (unit === "tin" && !name.split(" ").some((w) => TINNED.has(w.toLowerCase()))) name = `tinned ${name}`;
+  if (unit === "can" && !name.split(" ").some((w) => CANNED.has(w.toLowerCase()))) name = `canned ${name}`;
   return { raw, qty, unit, name, key: nameKey(name) };
 }
 
@@ -186,7 +186,7 @@ export function formatNumber(n: number): string {
   return String(Math.round(n * 100) / 100);
 }
 
-/** Add up amounts, keeping units that can't be converted apart: "600 g + 1 tin". */
+/** Add up amounts, keeping units that can't be converted apart: "600 g + 1 can". */
 export function totalAmount(items: Pick<Ingredient, "qty" | "unit">[]): string {
   const totals = new Map<string, number>();
   for (const { qty, unit } of items) {
@@ -234,7 +234,7 @@ function scaleText({ raw, qty }: Ingredient, factor: number): string {
   const m = QTY.exec(text);
   if (!m) return `${formatNumber(qty! * factor)} ${text.replace(/^(?:half )?\S+\s+/i, "")}`; // "a pinch of salt"
   const rest = text.slice(m[0].length);
-  // In "400g tin tomatoes" the number is the size of the tin, not how many.
+  // In "400g can tomatoes" the number is the size of the can, not how many.
   if (toNumber(m[2] ?? m[1]!) !== qty && !/^[x×]\s*\d/i.test(rest)) return `${formatNumber(factor)} x ${text}`;
   const amounts = [m[1]!, m[2]].filter((n) => n !== undefined).map((n) => toNumber(n) * factor);
   const gap = /\s$/.test(m[0]) ? " " : "";

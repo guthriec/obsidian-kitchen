@@ -8,7 +8,7 @@ servings: 4
 - 1 onion, finely chopped
 - 2 carrots, finely chopped
 - 2 cloves garlic, crushed
-- 2 tins chopped tomatoes
+- 2 cans chopped tomatoes
 - 1 tsp dried oregano
 - 2 tbsp olive oil
 - 50 g parmesan, grated

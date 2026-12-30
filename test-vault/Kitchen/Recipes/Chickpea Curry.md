@@ -7,9 +7,9 @@ servings: 4
 - 3 cloves garlic, crushed
 - 1 thumb ginger, grated
 - 2 tbsp curry powder
-- 2 x 400g tins chickpeas, drained
-- 1 tin chopped tomatoes
-- 1 tin coconut milk
+- 2 x 400g cans chickpeas, drained
+- 1 can chopped tomatoes
+- 1 can coconut milk
 - 300 g basmati rice
 - 1 tbsp vegetable oil
 - Salt to taste

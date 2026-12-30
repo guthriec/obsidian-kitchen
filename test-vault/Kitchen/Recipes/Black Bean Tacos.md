@@ -3,7 +3,7 @@ servings: 4
 ---
 ## Ingredients
 
-- 2 tins black beans, drained
+- 2 cans black beans, drained
 - 1 red onion, sliced
 - 2 tsp ground cumin
 - 8 corn tortillas
