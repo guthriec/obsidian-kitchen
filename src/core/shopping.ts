@@ -3,8 +3,13 @@ import { findItem, type PantryItem, statusOf } from "./pantry.ts";
 
 export interface PlannedRecipe { link: string; ingredients: Ingredient[] }
 
-export type Section = "buy" | "low" | "extras";
-export const SECTION_TITLE: Record<Section, string> = { buy: "To buy", low: "Running low", extras: "Extras" };
+/** `out` and `low` are pantry items to restock. An item that is out but needed for a dinner is under `buy`. */
+export type Section = "buy" | "extras" | "out" | "low";
+export const SECTION_TITLE: Record<Section, string> = { buy: "To buy", extras: "Extras", out: "Out", low: "Low" };
+export const RESTOCK: Section[] = ["out", "low"];
+export const RESTOCK_TITLE = "Pantry restock";
+/** What the Low section was called up to version 0.1.4. */
+const OLD_LOW_TITLE = "Running low";
 
 export interface ShoppingLine {
   section: Section;
@@ -15,7 +20,7 @@ export interface ShoppingLine {
 }
 export interface ParsedLine extends ShoppingLine { line: number; source: string }
 
-/** Everything the planned recipes need that isn't in the pantry, plus pantry items running low. */
+/** Everything the planned recipes need that isn't in the pantry, plus pantry items that are low or out. */
 export function buildShopping(planned: PlannedRecipe[], pantry: PantryItem[]): ShoppingLine[] {
   const groups = new Map<string, { section: Section; name: string; items: Ingredient[]; recipes: Set<string> }>();
   for (const { link, ingredients } of planned) {
@@ -32,8 +37,8 @@ export function buildShopping(planned: PlannedRecipe[], pantry: PantryItem[]): S
     }
   }
   for (const item of pantry) {
-    if (item.level === "low" && !groups.has(item.key)) {
-      groups.set(item.key, { section: "low", name: item.name, items: [], recipes: new Set() });
+    if (item.level !== "plenty" && !groups.has(item.key)) {
+      groups.set(item.key, { section: item.level, name: item.name, items: [], recipes: new Set() });
     }
   }
   return [...groups.values()]
@@ -53,7 +58,8 @@ export function parseShopping(markdown: string): ParsedLine[] {
   markdown.split("\n").forEach((source, line) => {
     const heading = /^#{1,6}\s+(.*)$/.exec(source);
     if (heading) {
-      section = (Object.keys(SECTION_TITLE) as Section[]).find((s) => SECTION_TITLE[s] === heading[1]!.trim());
+      const title = heading[1]!.trim();
+      section = title === OLD_LOW_TITLE ? "low" : (Object.keys(SECTION_TITLE) as Section[]).find((s) => SECTION_TITLE[s] === title);
     }
     const m = /^\s*[-*+]\s+(?:\[(.)\]\s+)?(\S.*)$/.exec(source);
     if (!m || !section) return;
@@ -75,11 +81,23 @@ const render = (l: ShoppingLine) =>
   `- [${l.checked ? "x" : " "}] ` +
   [l.name, l.amount, l.recipes.map((r) => `[[${r}]]`).join(", ")].filter(Boolean).join(" · ");
 
+/** Split a list around the body of its Extras section, which may hold anything, including other headings. */
+function splitExtras(markdown: string): { before: string; extras: string; after: string } {
+  const start = /^## Extras[ \t]*$/m.exec(markdown);
+  if (!start) return { before: markdown, extras: "", after: "" };
+  const rest = markdown.slice(start.index + start[0].length);
+  const end = new RegExp(`^## (?:${SECTION_TITLE.buy}|${RESTOCK_TITLE}|${OLD_LOW_TITLE})[ \\t]*$`, "m").exec(rest)?.index ?? rest.length;
+  return { before: markdown.slice(0, start.index), extras: rest.slice(0, end).trim(), after: rest.slice(end) };
+}
+
 /**
  * Write the list for a week. When one already exists, keep ticks, the Extras section, and anything
- * the user typed or already bought that the new list would otherwise drop.
+ * the user typed or already bought that the new list would otherwise drop. `knownKeys` are pantry items
+ * that existed earlier, to tell an item since removed from the pantry apart from one typed into the note.
  */
-export function renderShopping(weekStart: string, wanted: ShoppingLine[], pantry: PantryItem[], existing = ""): string {
+export function renderShopping(
+  weekStart: string, wanted: ShoppingLine[], pantry: PantryItem[], existing = "", knownKeys: ReadonlySet<string> = new Set(),
+): string {
   // Compare by pantry item, so a tick carries over when "Minced garlic" is matched to "Garlic".
   const keyOf = (l: ShoppingLine) => findItem(pantry, nameKey(l.name))?.key ?? nameKey(l.name);
   const old = parseShopping(existing).filter((l) => l.section !== "extras");
@@ -97,27 +115,27 @@ export function renderShopping(weekStart: string, wanted: ShoppingLine[], pantry
   });
   const rescued = old.filter((l) => {
     if (wantedKeys.has(keyOf(l))) return false;
-    const typedByUser = l.section === "buy" && !l.recipes.length;
+    const key = nameKey(l.name);
+    const typedByUser = !l.recipes.length && (l.section === "buy" || !(findItem(pantry, key) || knownKeys.has(key)));
     return typedByUser || (l.checked && statusOf(pantry, { key: nameKey(l.name) }).status !== "pantry");
   });
-  const extras = existing.split(/^## Extras[ \t]*$/m)[1]
-    ?.split("\n").filter((l) => !absorbed.has(l)).join("\n").trim() ?? "";
+  const extras = splitExtras(existing).extras.split("\n").filter((l) => !absorbed.has(l)).join("\n").trim();
   const list = (s: Section) => lines.filter((l) => l.section === s).map(render);
   const block = (title: string, body: string[]) => [`## ${title}`, "", ...(body.length ? [...body, ""] : [])];
+  const restock = RESTOCK.filter((s) => list(s).length).flatMap((s) => [`### ${SECTION_TITLE[s]}`, "", ...list(s), ""]);
   return [
     `# Shopping for the week of ${weekStart}`, "",
     "*Add your own items under Extras. The other sections update themselves.*", "",
     ...block(SECTION_TITLE.buy, list("buy")),
-    ...block(SECTION_TITLE.low, list("low")),
     ...block(SECTION_TITLE.extras, [...(extras ? [extras] : []), ...rescued.map((l) => render({ ...l, recipes: [] }))]),
+    ...(restock.length ? [`## ${RESTOCK_TITLE}`, "", ...restock] : []),
   ].join("\n").trimEnd() + "\n";
 }
 
 export function addExtra(markdown: string, name: string): string {
   const entry = `- [ ] ${name.replace(/\s+/g, " ").trim()}`;
-  const [before, after] = markdown.split(/^## Extras[ \t]*$/m);
-  const body = after?.trim();
-  return `${before!.trimEnd()}\n\n## Extras\n\n${body ? `${body}\n` : ""}${entry}\n`;
+  const { before, extras, after } = splitExtras(markdown);
+  return `${before.trimEnd()}\n\n## Extras\n\n${extras ? `${extras}\n` : ""}${entry}\n${after && `\n${after}`}`;
 }
 
 function editLines(markdown: string, targets: ParsedLine[], edit: (source: string) => string | null): string {

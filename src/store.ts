@@ -53,6 +53,8 @@ export class KitchenStore {
   /** Paths of the notes created in this session, by their usual names. */
   private created = new Map<string, string>();
   private hasIndexed = false;
+  /** Every pantry item seen in this session, including ones removed since. */
+  private knownPantryKeys = new Set<string>();
   private app: App;
   private settings: () => KitchenSettings;
 
@@ -189,6 +191,8 @@ export class KitchenStore {
       this.read({ tab: "pantry" }),
       this.read({ tab: "plan" }),
     ]);
+    const pantryItems = parsePantry(pantry ?? "");
+    for (const { key } of pantryItems) this.knownPantryKeys.add(key);
     recipes.sort((a, b) => a.name.localeCompare(b.name));
     const planPath = this.planPath;
     const byPath = new Map(recipes.map((r) => [r.file.path, r]));
@@ -203,7 +207,7 @@ export class KitchenStore {
     const isNote = (m: PlannedMeal) => m.bare && !m.recipe?.ingredients;
     return {
       recipes,
-      pantry: parsePantry(pantry ?? ""),
+      pantry: pantryItems,
       meals: linked.filter((m) => !isNote(m)),
       loose: entries.filter((e) => e.kind === "ingredient").map((e) => ({ ...e, ingredients: parseIngredientLine(e.title) })),
       notes: [...entries.filter((e) => e.kind === "note"), ...linked.filter(isNote)].sort((a, b) => a.line - b.line),
@@ -218,7 +222,7 @@ export class KitchenStore {
     const plan = this.locate({ tab: "plan" });
     const loose = data.loose.filter(toCook).flatMap((l) => l.ingredients);
     if (plan && loose.length) planned.push({ link: this.app.metadataCache.fileToLinktext(plan, ""), ingredients: loose });
-    return renderShopping(week, buildShopping(planned, data.pantry), data.pantry, existing);
+    return renderShopping(week, buildShopping(planned, data.pantry), data.pantry, existing, this.knownPantryKeys);
   }
 
   /** The week's shopping list, or null if it has none. */

@@ -140,7 +140,7 @@ test("shopping: updating keeps ticks, extras and hand-typed items", () => {
   let md = renderShopping("2027-01-04", one, pantry);
   for (const name of ["Onions", "Leek"]) md = setChecked(md, parseShopping(md).find((l) => l.name === name)!, true);
   md = addExtra(md, "Kitchen roll");
-  md = md.replace("## Running low", "- [ ] Napkins\n\n## Running low");
+  md = md.replace("## Extras", "- [ ] Napkins\n\n## Extras");
   assert.equal(renderShopping("2027-01-04", one, pantry, renderShopping("2027-01-04", one, pantry, md)), renderShopping("2027-01-04", one, pantry, md));
 
   const more = renderShopping("2027-01-04", buildShopping([recipe("A", "2 onions"), recipe("B", "1 onion")], pantry), pantry, md);
@@ -320,4 +320,42 @@ test("pantry: duplicate items can be combined", () => {
   assert.match(editItem(md, "spring onion", "Scallions", ["Spring onions"], ["scallion"]), /^## Plenty\n\n- Scallions \(aka Spring onions\)\n\n## Low\n\n- Garlic\n$/);
   assert.equal(parsePantry(editItem(md, "spring onion", "Spring onions", [], ["scallion"])).length, 3, "taken off the list again before saving");
   assert.throws(() => editItem(md, "spring onion", "Spring onions", ["Scallions", "Garlic"], ["scallion"]), /Garlic is already its own/);
+});
+
+test("shopping: extras come before the pantry restock, split into out and low", () => {
+  const pantry = parsePantry("## Low\n- Garlic\n## Out\n- Eggs\n- Honey\n");
+  const planned = buildShopping([recipe("Omelette", "3 eggs", "1 clove garlic")], pantry);
+  const update = (md: string, items = pantry, known: string[] = []) => renderShopping("2027-01-04", buildShopping([recipe("Omelette", "3 eggs", "1 clove garlic")], items), items, md, new Set(known));
+  const md = addExtra(renderShopping("2027-01-04", planned, pantry), "Napkins");
+  assert.equal(md.slice(md.indexOf("## To buy")), `## To buy
+
+- [ ] Eggs · 3 · [[Omelette]]
+
+## Extras
+
+- [ ] Napkins
+
+## Pantry restock
+
+### Out
+
+- [ ] Honey
+
+### Low
+
+- [ ] Garlic · 1 clove · [[Omelette]]
+`);
+  assert.equal(update(md), md, "stable");
+
+  const old = "# Shopping for the week of 2027-01-04\n\n## To buy\n\n## Running low\n\n- [x] Garlic · 1 clove · [[Omelette]]\n\n## Extras\n\n- [ ] Napkins\n\n## Party\n\nBalloons\n";
+  const converted = update(old);
+  assert.doesNotMatch(converted, /Running low/);
+  assert.match(converted, /## Extras\n\n- \[ \] Napkins\n\n## Party\n\nBalloons\n\n## Pantry restock\n/);
+  assert.match(converted, /- \[x\] Garlic/);
+  assert.equal(update(converted), converted);
+
+  const typed = parseShopping(update(`${md}- [ ] Batteries\n`)).find((l) => l.name === "Batteries");
+  assert.equal(typed?.section, "extras", "typed at the end of the note");
+  const without = pantry.filter((i) => i.name !== "Honey");
+  assert.doesNotMatch(update(md, without, ["honey"]), /Honey/, "removed from the pantry");
 });

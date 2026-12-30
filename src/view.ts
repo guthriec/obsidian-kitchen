@@ -5,7 +5,7 @@ import {
   addAlias, editItem, findItem, type Level, LEVEL_LABEL, LEVELS, type PantryItem, pantryName, removeAlias, removeItem, setLevel, type Status, statusOf,
 } from "./core/pantry.ts";
 import { addMeal, addNote, editNote, type Meal, removeMeal, removeMeals, setCooked, setIngredients, setScale } from "./core/plan.ts";
-import { addExtra, type ParsedLine, removeLines, type Section, SECTION_TITLE, setChecked } from "./core/shopping.ts";
+import { addExtra, type ParsedLine, removeLines, RESTOCK, RESTOCK_TITLE, type Section, SECTION_TITLE, setChecked } from "./core/shopping.ts";
 import type KitchenPlugin from "./main.ts";
 import { EditItemModal, notifyError, PantryPickModal, PickModal, ReviewModal, segmented, TextModal } from "./modals.ts";
 import type { KitchenData, LooseIngredient, PlannedMeal, Recipe, Tab } from "./store.ts";
@@ -342,8 +342,6 @@ export class KitchenView extends FileView {
     const item = findItem(pantry, key);
     const edit = (fn: (text: string) => string) => this.run(() => this.store.editPantry(fn));
     for (const { value, label } of LEVEL_CHOICES) {
-      // Out and "not in the pantry" mean the same here, so only offer Out for tracked items.
-      if (value === "out" && !item) continue;
       menu.addItem((i) => i.setTitle(`${item ? item.name : `Add "${pantryName(name)}" to pantry`}: ${label}`).setChecked(item?.level === value)
         .onClick(() => edit((t) => setLevel(t, item?.name ?? name, value))));
     }
@@ -352,8 +350,8 @@ export class KitchenView extends FileView {
     // An ingredient with the item's own name needs no match.
     if (item?.key !== key) {
       menu.addItem((i) => i.setTitle(item ? "Match to a different pantry item…" : "Match to a pantry item…").setIcon("link").onClick(() =>
-        new PantryPickModal(this.app, `"${name}" is the same as…`, pantry, (picked, isNew) => edit((t) =>
-          addAlias(isNew ? setLevel(t, picked, "plenty") : t, statusKey({ name: picked }), name))).open()));
+        new PantryPickModal(this.app, `"${name}" is the same as…`, pantry, (picked, newLevel) => edit((t) =>
+          addAlias(newLevel ? setLevel(t, picked, newLevel) : t, statusKey({ name: picked }), name))).open()));
     }
     // The shopping list shows the item's name rather than the recipe's wording, so list all its matches there.
     const forget = item ? (item.key === key ? item.aliases : [name]) : [];
@@ -415,14 +413,20 @@ export class KitchenView extends FileView {
     put.disabled = !done.length;
     put.onclick = () => this.putAway(week, done, data.pantry);
 
-    for (const section of Object.keys(SECTION_TITLE) as Section[]) {
-      const lines = list.filter((l) => l.section === section);
-      if (!lines.length && section === "low") continue;
-      root.createEl("h4", { text: SECTION_TITLE[section] });
-      if (!lines.length && section === "buy") root.createEl("p", { cls: "kitchen-muted", text: "Nothing to buy for the planned dinners." });
-      for (const line of lines) this.renderShoppingLine(root, week, line, data.pantry);
-    }
+    const lines = (section: Section) => list.filter((l) => l.section === section);
+    const draw = (section: Section) => lines(section).forEach((line) => this.renderShoppingLine(root, week, line, data.pantry));
+    root.createEl("h4", { text: SECTION_TITLE.buy });
+    if (!lines("buy").length) root.createEl("p", { cls: "kitchen-muted", text: "Nothing to buy for the planned dinners." });
+    draw("buy");
+    root.createEl("h4", { text: SECTION_TITLE.extras });
+    draw("extras");
     this.addField(root, "extra", "Add an item", (v) => this.store.editShopping(week, (t) => addExtra(t, v)));
+    const restock = RESTOCK.filter((section) => lines(section).length);
+    if (restock.length) root.createEl("h4", { text: RESTOCK_TITLE });
+    for (const section of restock) {
+      root.createEl("h5", { cls: "kitchen-subhead", text: SECTION_TITLE[section] });
+      draw(section);
+    }
   }
 
   private renderShoppingLine(root: HTMLElement, week: string, line: ParsedLine, pantry: PantryItem[]) {
@@ -475,6 +479,7 @@ export class KitchenView extends FileView {
     const input = form.createEl("input", { type: "search", placeholder: label, attr: { "aria-label": label, "data-focus": "pantry" } });
     input.value = this.drafts["pantry"] ?? "";
     const add = form.createEl("button", { type: "submit", cls: "mod-cta" });
+    const addOut = form.createEl("button", { type: "button", text: "Add as Out", attr: { "data-focus": "pantry-out" } });
     const list = root.createDiv();
 
     const typed = () => {
@@ -484,6 +489,7 @@ export class KitchenView extends FileView {
     const draw = () => {
       const { text, existing } = typed();
       add.toggle(!!text && !existing);
+      addOut.toggle(!!text && !existing);
       add.setText(`Add "${pantryName(text)}"`); // Shows exactly what will be saved.
       const query = text.toLowerCase();
       list.empty();
@@ -491,16 +497,17 @@ export class KitchenView extends FileView {
         i === existing || [i.name, ...i.aliases].some((n) => n.toLowerCase().includes(query))), data.pantry);
     };
     input.oninput = () => { this.drafts["pantry"] = input.value; draw(); };
-    form.onsubmit = (e) => {
-      e.preventDefault();
+    const submit = (level: Level) => {
       const { text, key, existing } = typed();
       if (!text || existing) return; // An existing item is already showing in the list below.
       this.drafts["pantry"] = input.value = "";
       this.run(async () => {
-        await this.store.editPantry((t) => setLevel(t, text, "plenty"));
+        await this.store.editPantry((t) => setLevel(t, text, level));
         await this.showInPantry(key);
       });
     };
+    form.onsubmit = (e) => { e.preventDefault(); submit("plenty"); };
+    addOut.onclick = () => submit("out");
     draw();
   }
 

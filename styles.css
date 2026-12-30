@@ -2,6 +2,7 @@
 .kitchen h3, .kitchen h4 { margin: 0; }
 .kitchen h4:not(.kitchen-day h4) { margin: var(--size-4-5) 0 var(--size-4-1); }
 .kitchen-muted { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.kitchen h5.kitchen-subhead { margin: var(--size-4-3) 0 0; font-size: var(--font-ui-small); color: var(--text-muted); }
 .kitchen-spacer { flex: 1; }
 .kitchen-empty { padding: var(--size-4-8) 0; text-align: center; color: var(--text-muted); }
 
