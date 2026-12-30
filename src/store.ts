@@ -1,5 +1,5 @@
 import { type App, normalizePath, type TFile, TFolder } from "obsidian";
-import { addDays, startOfWeek, toIso } from "./core/dates.ts";
+import { addDays, startOfWeek, toIso, type ViewedWeek, weekToShow } from "./core/dates.ts";
 import { addProperties, splitFrontmatter } from "./core/frontmatter.ts";
 import { type Ingredient, parseIngredientLine, scaleIngredient } from "./core/ingredients.ts";
 import { EMPTY_PANTRY, type PantryItem, parsePantry } from "./core/pantry.ts";
@@ -14,6 +14,7 @@ type NoteScreen = { tab: Exclude<Tab, "recipes">; week?: string };
 
 /** Marks a note as Kitchen's: `kitchen: plan`, `kitchen: pantry`, or `kitchen: shopping` with a `week`. */
 const PROPERTY = "kitchen";
+const RECENT_WEEK = "kitchen-recent-week";
 
 const usualName = ({ tab, week }: NoteScreen) =>
   tab === "plan" ? "Meal Plan" : tab === "pantry" ? "Pantry" : `Week of ${week}`;
@@ -160,6 +161,15 @@ export class KitchenStore {
 
   thisWeek() { return startOfWeek(toIso(new Date()), this.settings().firstDay); }
   nextWeek() { return addDays(this.thisWeek(), 7); }
+
+  /** The week last looked at in the plan, or the current week. Remembered per device, not in the vault. */
+  recentWeek(): string {
+    const viewed = this.app.loadLocalStorage(RECENT_WEEK) as ViewedWeek | null;
+    // Realigned in case the first day of the week has changed.
+    return startOfWeek(weekToShow(viewed, this.thisWeek()), this.settings().firstDay);
+  }
+
+  rememberWeek(viewed: ViewedWeek) { this.app.saveLocalStorage(RECENT_WEEK, viewed); }
 
   /** A note's text without its frontmatter, or null if there is no such note. */
   private async read(screen: NoteScreen): Promise<string | null> {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addDays, startOfWeek, weekDates } from "../src/core/dates.ts";
+import { addDays, startOfWeek, weekDates, weekToShow } from "../src/core/dates.ts";
 import { addProperties, splitFrontmatter } from "../src/core/frontmatter.ts";
 import { covers, nameKey, parseIngredient, parseIngredientLine, scaleIngredient, totalAmount } from "../src/core/ingredients.ts";
 import { addAlias, editItem, EMPTY_PANTRY, findItem, pantryName, parsePantry, removeAlias, removeItem, setLevel, statusOf } from "../src/core/pantry.ts";
@@ -301,4 +301,13 @@ test("plan: notes and separate ingredients sit alongside recipes", () => {
     parsePlan(`## ${day}\n- [[Curry]] ×2\n- [[Curry]] leftovers\n- [ ] [[Curry]] with rice`).map((e) => [e.kind, e.bare]),
     [["recipe", true], ["note", true], ["recipe", false]],
   );
+});
+
+test("the week last viewed is shown again until it is over", () => {
+  const [last, now, next] = ["2026-12-28", "2027-01-04", "2027-01-11"];
+  assert.equal(weekToShow(null, now), now);
+  assert.equal(weekToShow({ week: next, current: now }, now), next);
+  assert.equal(weekToShow({ week: last, current: now }, now), last, "looking back on purpose");
+  assert.equal(weekToShow({ week: last, current: last }, now), now, "it was current, and has ended");
+  assert.equal(weekToShow({ week: next, current: last }, now), next, "planned ahead");
 });

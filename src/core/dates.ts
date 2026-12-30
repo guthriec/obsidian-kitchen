@@ -30,3 +30,12 @@ export function weekDates(start: string): string[] {
 export function formatDate(iso: string, options: Intl.DateTimeFormatOptions): string {
   return utc(iso).toLocaleDateString(undefined, { ...options, timeZone: "UTC" });
 }
+
+/** A week someone was looking at, and which week was the current one at the time. */
+export interface ViewedWeek { week: string; current: string }
+
+/** The week to show again: the same one, unless it has ended since. */
+export function weekToShow(viewed: ViewedWeek | null | undefined, current: string): string {
+  if (!viewed?.week) return current;
+  return viewed.week < current && viewed.current !== current ? current : viewed.week;
+}

@@ -1,5 +1,5 @@
 import { FileView, Keymap, Menu, Notice, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
-import { addDays, formatDate, toIso, weekDates } from "./core/dates.ts";
+import { addDays, formatDate, toIso, weekDates, weekToShow } from "./core/dates.ts";
 import { formatNumber, type Ingredient, nameKey, parseIngredient } from "./core/ingredients.ts";
 import {
   addAlias, editItem, findItem, type Level, LEVEL_LABEL, LEVELS, type PantryItem, pantryName, removeAlias, removeItem, setLevel, type Status, statusOf,
@@ -27,6 +27,8 @@ export class KitchenView extends FileView {
   private plugin: KitchenPlugin;
   private tab: Tab = "plan";
   private week: string;
+  /** The current week when this one was opened, to tell later whether it has ended since. */
+  private openedIn: string;
   private drafts: Record<string, string> = {};
   private renderId = 0;
   /** Key of the pantry item to point out after jumping to it. */
@@ -35,7 +37,8 @@ export class KitchenView extends FileView {
   constructor(leaf: WorkspaceLeaf, plugin: KitchenPlugin) {
     super(leaf);
     this.plugin = plugin;
-    this.week = plugin.store.nextWeek();
+    this.week = plugin.store.recentWeek();
+    this.openedIn = plugin.store.thisWeek();
     this.addAction("file-pen-line", "Edit as Markdown", () => {
       if (this.file) this.run(() => this.plugin.openAsMarkdown(this.leaf, this.file!.path));
       else new Notice("This screen has no note to edit.");
@@ -49,14 +52,18 @@ export class KitchenView extends FileView {
   private get store() { return this.plugin.store; }
 
   getState(): Record<string, unknown> {
-    return { ...super.getState(), tab: this.tab, week: this.week };
+    return { ...super.getState(), tab: this.tab, week: this.week, openedIn: this.openedIn };
   }
 
   async setState(state: any, result: ViewStateResult): Promise<void> {
     const before = `${this.tab} ${this.week}`;
     const screen = typeof state?.file === "string" ? this.store.screenFor(state.file) : null;
     this.tab = screen?.tab ?? state?.tab ?? this.tab;
-    this.week = screen?.week ?? state?.week ?? this.week;
+    const current = this.store.thisWeek();
+    // Obsidian reopens panes as they were, which may have been weeks ago.
+    this.week = screen?.week ?? weekToShow({ week: state?.week ?? this.week, current: state?.openedIn ?? current }, current);
+    this.openedIn = current;
+    if (this.tab === "plan") this.store.rememberWeek({ week: this.week, current });
     await super.setState(state, result);
     if (before !== `${this.tab} ${this.week}`) {
       result.history = true; // Lets back and forward move between screens.
@@ -70,7 +77,7 @@ export class KitchenView extends FileView {
   /** Called when the first day of the week changes. */
   async realign() {
     if (this.tab === "shopping" && this.file) return; // Tied to its note's week.
-    this.week = this.store.nextWeek();
+    this.week = this.store.recentWeek();
     await this.refresh();
   }
 

@@ -46,7 +46,7 @@ export default class KitchenPlugin extends Plugin {
     this.addCommand({ id: "new-recipe", name: "New recipe", callback: () => this.newRecipe() });
     this.addCommand({
       id: "open-shopping",
-      name: "Open shopping list for the coming week",
+      name: "Open shopping list",
       callback: async () => {
         try {
           await this.open("shopping");
@@ -132,7 +132,7 @@ export default class KitchenPlugin extends Plugin {
     return this.app.workspace.getLeavesOfType(VIEW_TYPE).map((l) => l.view).filter((v) => v instanceof KitchenView);
   }
 
-  async open(tab: Tab, week = this.store.nextWeek()) {
+  async open(tab: Tab, week = this.store.recentWeek()) {
     const { workspace } = this.app;
     const leaf = workspace.getLeavesOfType(VIEW_TYPE)[0] ?? workspace.getLeaf("tab");
     await this.show(leaf, tab, week);
