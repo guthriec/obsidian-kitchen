@@ -3,13 +3,13 @@ import { WEEKDAYS } from "./core/dates.ts";
 import type KitchenPlugin from "./main.ts";
 
 export interface KitchenSettings {
+  /** Path from the top of the vault. Empty means "Recipes" next to the meal plan. */
   recipesFolder: string;
-  kitchenFolder: string;
   /** 0 (Sunday) to 6 (Saturday). */
   firstDay: number;
 }
 
-export const DEFAULT_SETTINGS: KitchenSettings = { recipesFolder: "Recipes", kitchenFolder: "Kitchen", firstDay: 1 };
+export const DEFAULT_SETTINGS: KitchenSettings = { recipesFolder: "", firstDay: 1 };
 
 export class KitchenSettingTab extends PluginSettingTab {
   private plugin: KitchenPlugin;
@@ -22,14 +22,14 @@ export class KitchenSettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl, plugin } = this;
     containerEl.empty();
-    const folder = (key: "recipesFolder" | "kitchenFolder", name: string, desc: string) =>
-      new Setting(containerEl).setName(name).setDesc(desc).addText((t) =>
-        t.setPlaceholder(DEFAULT_SETTINGS[key]).setValue(plugin.settings[key]).onChange(async (v) => {
-          plugin.settings[key] = v.trim() || DEFAULT_SETTINGS[key];
+    new Setting(containerEl)
+      .setName("Recipes folder")
+      .setDesc("Every note in this folder is treated as a recipe. Leave empty to use the Recipes folder next to your meal plan.")
+      .addText((t) =>
+        t.setPlaceholder("Next to the meal plan").setValue(plugin.settings.recipesFolder).onChange(async (v) => {
+          plugin.settings.recipesFolder = v.trim();
           await plugin.saveSettings();
         }));
-    folder("recipesFolder", "Recipes folder", "Every note in this folder is treated as a recipe.");
-    folder("kitchenFolder", "Kitchen folder", "Where new plan, pantry and shopping notes are created. You can move or rename them afterwards.");
     new Setting(containerEl).setName("First day of the week").addDropdown((d) => {
       WEEKDAYS.forEach((day, i) => d.addOption(String(i), day));
       d.setValue(String(plugin.settings.firstDay)).onChange(async (v) => {

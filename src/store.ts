@@ -15,6 +15,11 @@ type NoteScreen = { tab: Exclude<Tab, "recipes">; week?: string };
 /** Marks a note as Kitchen's: `kitchen: plan`, `kitchen: pantry`, or `kitchen: shopping` with a `week`. */
 const PROPERTY = "kitchen";
 
+const usualName = ({ tab, week }: NoteScreen) =>
+  tab === "plan" ? "Meal Plan" : tab === "pantry" ? "Pantry" : `Week of ${week}`;
+
+const folderOf = (file: TFile) => file.parent?.path ?? "/";
+
 export interface Recipe {
   file: TFile;
   name: string;
@@ -39,6 +44,9 @@ export interface KitchenData {
 export class KitchenStore {
   private queue: Promise<unknown> = Promise.resolve();
   private syncing: Promise<unknown> = Promise.resolve();
+  /** Paths of the notes created in this session, by their usual names. */
+  private created = new Map<string, string>();
+  private hasIndexed = false;
   private app: App;
   private settings: () => KitchenSettings;
 
@@ -47,15 +55,39 @@ export class KitchenStore {
     this.settings = settings;
   }
 
-  get recipesFolder() { return normalizePath(this.settings().recipesFolder); }
-
-  /** Where a screen's note is created. After that, it is found by its properties, so it can be moved or renamed. */
-  private defaultPath({ tab, week }: NoteScreen): string {
-    const name = tab === "plan" ? "Meal Plan" : tab === "pantry" ? "Pantry" : `Shopping/Week of ${week}`;
-    return normalizePath(`${this.settings().kitchenFolder}/${name}.md`);
+  /** The folder Kitchen's notes are in: wherever the meal plan is, or else the pantry. Null before either exists. */
+  private get home(): string | null {
+    const note = this.locate({ tab: "plan" }) ?? this.locate({ tab: "pantry" });
+    return note && folderOf(note);
   }
 
-  private get planPath() { return this.locate({ tab: "plan" })?.path ?? this.defaultPath({ tab: "plan" }); }
+  /** The folder whose notes are recipes: the one chosen in settings, or else "Recipes" next to the meal plan. */
+  get recipesFolder(): string | null {
+    const chosen = this.settings().recipesFolder.trim();
+    if (chosen) return normalizePath(chosen);
+    return this.home === null ? null : normalizePath(`${this.home}/Recipes`);
+  }
+
+  /**
+   * Where to create a screen's note: next to the ones that exist. Shopping lists go together, in a
+   * "Shopping" folder unless the latest one has been moved elsewhere. The very first note goes
+   * wherever Obsidian is set to put new notes.
+   */
+  private newPath(screen: NoteScreen): string {
+    const home = this.home
+      ?? this.app.fileManager.getNewFileParent(this.app.workspace.getActiveFile()?.path ?? "").path;
+    const folder = screen.tab === "shopping" ? this.latestListFolder() ?? `${home}/Shopping` : home;
+    return normalizePath(`${folder}/${usualName(screen)}.md`);
+  }
+
+  private latestListFolder(): string | null {
+    const week = (f: TFile) => String(this.app.metadataCache.getFileCache(f)?.frontmatter?.week);
+    const lists = this.app.vault.getMarkdownFiles().filter((f) => this.screenFor(f.path)?.tab === "shopping");
+    lists.sort((a, b) => week(b).localeCompare(week(a)));
+    return lists[0] ? folderOf(lists[0]) : null;
+  }
+
+  private get planPath() { return this.locate({ tab: "plan" })?.path ?? this.newPath({ tab: "plan" }); }
 
   private kitchenProperty(file: TFile): unknown {
     return this.app.metadataCache.getFileCache(file)?.frontmatter?.[PROPERTY];
@@ -67,16 +99,36 @@ export class KitchenStore {
   }
 
   /**
-   * The note holding a screen's data. If several notes claim to be the same thing, the one at the
-   * default path wins, then the first by path. An untagged note at the default path also counts;
-   * it gets its properties the next time Kitchen opens or writes it.
+   * The note holding a screen's data, found by its properties. If several notes claim to be the same
+   * thing, one with the usual name wins, then the first by path.
    */
   private locate(screen: NoteScreen): TFile | null {
-    const usual = this.app.vault.getFileByPath(this.defaultPath(screen));
-    if (usual && this.matches(usual, screen)) return usual;
     const tagged = this.app.vault.getMarkdownFiles().filter((f) => this.matches(f, screen));
-    tagged.sort((a, b) => a.path.localeCompare(b.path));
-    return tagged[0] ?? (usual && this.kitchenProperty(usual) === undefined ? usual : null);
+    const renamed = (f: TFile) => Number(f.basename !== usualName(screen));
+    tagged.sort((a, b) => renamed(a) - renamed(b) || a.path.localeCompare(b.path));
+    if (tagged[0]) return tagged[0];
+    // Obsidian takes a moment to index the properties of a note we have just created.
+    const created = this.app.vault.getFileByPath(this.created.get(usualName(screen)) ?? "");
+    return created && !this.app.metadataCache.getFileCache(created) ? created : null;
+  }
+
+  /**
+   * Wait until Obsidian has indexed the vault, which can take a while the first time it opens one.
+   * Before that, existing notes look missing, and we would create duplicates or empty the lists.
+   */
+  private async indexed(): Promise<void> {
+    const pending = () => this.app.vault.getMarkdownFiles()
+      .filter((f) => f.stat.size > 0 && !this.app.metadataCache.getFileCache(f)).length;
+    let left = this.hasIndexed ? 0 : pending();
+    // Obsidian's "resolved" event can fire long before the end, so watch the count instead. Some notes
+    // may never be indexed: stop once there has been no progress for a while.
+    for (let idle = 0; left > 0 && idle < 3000; idle += 100) {
+      await sleep(100);
+      const now = pending();
+      if (now < left) idle = 0;
+      left = now;
+    }
+    this.hasIndexed = true;
   }
 
   /** Which screen to show for a note, judged by its properties. Null for ordinary notes and unused duplicates. */
@@ -92,6 +144,7 @@ export class KitchenStore {
   /** The note behind a screen. The plan and pantry are created on first use; a shopping list only once dinners are planned. */
   async noteFor(tab: Tab, week: string): Promise<string | null> {
     if (tab === "recipes") return null;
+    await this.indexed();
     if (tab === "shopping") await this.syncShopping();
     const screen: NoteScreen = tab === "shopping" ? { tab, week } : { tab };
     const file = this.locate(screen);
@@ -115,8 +168,7 @@ export class KitchenStore {
   }
 
   async load(): Promise<KitchenData> {
-    const prefix = this.recipesFolder === "/" ? "" : `${this.recipesFolder}/`;
-    const files = this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(prefix));
+    const files = this.app.vault.getMarkdownFiles().filter(this.recipeFilter());
     const [recipes, pantry, plan] = await Promise.all([
       Promise.all(files.map((f) => this.readRecipe(f))),
       this.read({ tab: "pantry" }),
@@ -155,6 +207,7 @@ export class KitchenStore {
    */
   syncShopping(): Promise<void> {
     const run = this.syncing.then(async () => {
+      await this.indexed();
       const data = await this.load();
       const { firstDay } = this.settings();
       const planned = data.meals.filter((m) => !m.cooked && m.ingredients).map((m) => startOfWeek(m.date, firstDay));
@@ -191,6 +244,7 @@ export class KitchenStore {
   private edit(screen: NoteScreen, fn: (body: string) => string): Promise<string> {
     const props: Record<string, string> = { [PROPERTY]: screen.tab, ...(screen.week ? { week: screen.week } : {}) };
     const run = this.queue.then(async () => {
+      await this.indexed();
       const file = this.locate(screen);
       if (file) {
         await this.app.vault.process(file, (text) => {
@@ -199,12 +253,13 @@ export class KitchenStore {
         });
         return file.path;
       }
-      const path = this.defaultPath(screen);
+      const path = this.newPath(screen);
       if (this.app.vault.getAbstractFileByPath(path)) {
-        throw new Error(`Kitchen needs to create "${path}", but that note is marked as something else.`);
+        throw new Error(`Kitchen needs to create "${path}", but there is already a note there. Rename it, or give it the property "${PROPERTY}: ${screen.tab}" to use it.`);
       }
       const initial = screen.tab === "plan" ? EMPTY_PLAN : screen.tab === "pantry" ? EMPTY_PANTRY : "";
       await this.create(path, addProperties("", props) + fn(initial));
+      this.created.set(usualName(screen), path);
       return path;
     });
     this.queue = run.catch(() => undefined);
@@ -222,13 +277,21 @@ export class KitchenStore {
   async createRecipe(name: string, draft: RecipeDraft): Promise<TFile> {
     const clean = name.replace(/[\\/:*?"<>|#^[\]]/g, " ").replace(/\s+/g, " ").trim().replace(/^\.+/, "");
     if (!clean) throw new Error("Give the recipe a name.");
+    // The recipes folder goes next to the meal plan, so there has to be one.
+    if (this.recipesFolder === null) await this.editPlan((t) => t);
     const path = normalizePath(`${this.recipesFolder}/${clean}.md`);
     if (this.app.vault.getAbstractFileByPath(path)) throw new Error(`A recipe called "${clean}" already exists.`);
     return this.create(path, renderRecipe(draft));
   }
 
   isRecipe(file: TFile): boolean {
-    return file.extension === "md" && (this.recipesFolder === "/" || file.path.startsWith(`${this.recipesFolder}/`));
+    return file.extension === "md" && this.recipeFilter()(file);
+  }
+
+  private recipeFilter(): (file: TFile) => boolean {
+    const folder = this.recipesFolder;
+    if (folder === null) return () => false;
+    return folder === "/" ? () => true : (file) => file.path.startsWith(`${folder}/`);
   }
 
   linkTo(file: TFile): string {

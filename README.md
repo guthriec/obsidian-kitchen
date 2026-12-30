@@ -25,9 +25,9 @@ To use this build in your own vault, copy the contents of `dist/` to `<vault>/.o
 
 ## How it works
 
-Notes with a `kitchen` property open as interactive screens, however you get to them. Kitchen creates them for you, and you can move or rename them freely. To edit the Markdown instead, use the pencil button at the top right; **Open in Kitchen** in the note's **⋯** menu switches back. In a new vault, run **Kitchen: Plan dinners** from the command palette once to create the notes.
+Notes with a `kitchen` property open as interactive screens, however you get to them. Kitchen creates them for you, and you can move or rename them freely. New notes are created next to the ones you have, whatever folder that is, with shopping lists in a `Shopping` folder. To edit the Markdown instead, use the pencil button at the top right; **Open in Kitchen** in the note's **⋯** menu switches back. In a new vault, run **Kitchen: Plan dinners** from the command palette once to create the notes. The first one goes wherever Obsidian is set to put new notes (**Settings → Files and links**), so open a note in the folder you want if that is set to the current folder.
 
-**Recipes** are the notes in `Recipes/`. Kitchen reads the list under the `Ingredients` heading, amount first (`400 g spaghetti`). Subheadings such as "For the sauce" are fine.
+**Recipes** are the notes in the `Recipes` folder next to your meal plan, or in the folder you choose in settings. Kitchen reads the list under the `Ingredients` heading, amount first (`400 g spaghetti`). Subheadings such as "For the sauce" are fine.
 
 **Plan** shows one calendar week, opening on the coming one. Add any number of recipes to each day. Every recipe lists what to buy and what comes from the pantry. Scale a dinner with − and +, or type the servings you want; its ingredients and the shopping list follow. Servings come from the recipe's `servings` property. You can also start from a recipe: the calendar button on its card in the Recipes tab, or at the top of its note, adds it to a day.
 
@@ -43,30 +43,30 @@ Matching is deliberately strict: Kitchen ignores amounts, plurals, sizes (small,
 
 [Obsidian Web Clipper](https://obsidian.md/clipper) can save recipes from any site that publishes standard recipe data. It runs in your browser, so sites you're signed in to work too.
 
-1. In Web Clipper's settings, import `web-clipper/recipe-clipper.json`.
-2. Choose your vault in the template. If your recipes folder isn't `Recipes`, change the note location to match.
+1. Download [recipe-clipper.json](https://github.com/guthriec/obsidian-kitchen/releases/latest/download/recipe-clipper.json) and import it in Web Clipper's settings.
+2. Choose your vault in the template, and set the note location to your recipes folder, such as `Kitchen/Recipes`.
 3. Open a recipe page, click Web Clipper and save.
 
 The template is selected automatically on recipe pages. Recipes whose method is split into named sections may come through without the steps.
 
 ## Files
 
-| Properties | Default location | Format |
+| Properties | Usual name | Format |
 | --- | --- | --- |
-| `kitchen: plan` | `Kitchen/Meal Plan.md` | `## 2027-01-04 Monday`, then `- [ ] [[Recipe]]`. `[x]` means cooked, and `×1.5` after the link scales the recipe. |
-| `kitchen: pantry` | `Kitchen/Pantry.md` | Items under `## Plenty`, `## Low` and `## Out`. `- Rice (aka basmati rice)` adds another name. |
-| `kitchen: shopping` and `week: 2027-01-04` | `Kitchen/Shopping/Week of 2027-01-04.md` | A checklist you can also use on your phone. |
+| `kitchen: plan` | `Meal Plan.md` | `## 2027-01-04 Monday`, then `- [ ] [[Recipe]]`. `[x]` means cooked, and `×1.5` after the link scales the recipe. |
+| `kitchen: pantry` | `Pantry.md` | Items under `## Plenty`, `## Low` and `## Out`. `- Rice (aka basmati rice)` adds another name. |
+| `kitchen: shopping` and `week: 2027-01-04` | `Shopping/Week of 2027-01-04.md` | A checklist you can also use on your phone. |
 
-If two notes have the same properties, Kitchen uses the one at the default location, or else the first by path. The other opens as ordinary Markdown.
+If two notes have the same properties, Kitchen uses the one with the usual name, or else the first by path. The other opens as ordinary Markdown.
 
-Folders and the first day of the week can be changed in settings.
+The recipes folder and the first day of the week can be changed in settings.
 
 ## Development
 
 - `npm run build` type-checks and builds into `dist/` and the test vault.
 - `npm run dev` rebuilds into the test vault on change. Reload the plugin in Obsidian to see it.
 - `npm test` runs the unit tests for `src/core/`, which has no Obsidian dependency.
-- `npm run vault:reset` restores the test vault's sample plan and pantry.
+- `npm run vault:reset` restores the test vault's sample plan and pantry, and deletes its shopping lists.
 
 To release, set the new version in `manifest.json` and `package.json`, commit, then push a matching tag such as `v0.1.1`. GitHub Actions tests and builds the plugin and publishes the release.
 

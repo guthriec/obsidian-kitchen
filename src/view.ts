@@ -477,7 +477,7 @@ export class KitchenView extends FileView {
       const query = search.value.trim().toLowerCase();
       const hits = data.recipes.filter((r) => r.name.toLowerCase().includes(query) || r.ingredients?.some((i) => i.raw.toLowerCase().includes(query)));
       if (!hits.length) {
-        list.createDiv({ cls: "kitchen-empty" }).createEl("p", { text: query ? "No recipes match." : `No recipes yet. Save one here, or put notes in "${this.store.recipesFolder}".` });
+        list.createDiv({ cls: "kitchen-empty" }).createEl("p", { text: query ? "No recipes match." : `No recipes yet. Save one here${this.store.recipesFolder === null ? "" : `, or put notes in "${this.store.recipesFolder}"`}.` });
       }
       const grid = list.createDiv({ cls: "kitchen-week" });
       for (const r of hits) {

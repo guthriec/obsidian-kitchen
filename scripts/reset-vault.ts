@@ -1,5 +1,5 @@
-// Resets the test vault's Kitchen folder, planning dinners relative to today so the demo never goes stale.
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+// Resets the test vault's plan, pantry and shopping lists, leaving its recipes alone. Plans dinners relative to today so the demo never goes stale.
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { addDays, startOfWeek, toIso } from "../src/core/dates.ts";
 import { addMeal, EMPTY_PLAN, parsePlan, setCooked } from "../src/core/plan.ts";
 
@@ -44,8 +44,10 @@ Edit this note directly or use the Pantry tab. Move an item between headings to 
 - Tinned chickpeas
 `;
 
-rmSync(dir, { recursive: true, force: true });
-mkdirSync(dir, { recursive: true });
+for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+  const path = `${entry.parentPath}/${entry.name}`;
+  if (entry.name.endsWith(".md") && /^---\n(?:.*\n)*?kitchen: shopping\n/.test(readFileSync(path, "utf8"))) rmSync(path);
+}
 writeFileSync(new URL("Meal Plan.md", dir), `---\nkitchen: plan\n---\n${plan}`);
 writeFileSync(new URL("Pantry.md", dir), pantry);
 console.log(`Test vault reset. Dinners planned for the week of ${next}.`);

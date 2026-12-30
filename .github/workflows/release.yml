@@ -36,3 +36,4 @@ jobs:
             dist/main.js
             dist/manifest.json
             dist/styles.css
+            web-clipper/recipe-clipper.json
