@@ -5,7 +5,7 @@ import {
   editItem, findItem, type Level, LEVEL_LABEL, LEVELS, type PantryItem, pantryName, removeItem, setLevel, statusOf,
 } from "./core/pantry.ts";
 import { addMeal, addNote, editNote, type Meal, removeMeal, removeMeals, setCooked, setIngredients, setScale } from "./core/plan.ts";
-import { addExtra, type ParsedLine, removeLines, RESTOCK, RESTOCK_TITLE, type Section, SECTION_TITLE, setChecked } from "./core/shopping.ts";
+import { addExtra, boughtKeys, type ParsedLine, removeLines, RESTOCK, RESTOCK_TITLE, type Section, SECTION_TITLE, setChecked } from "./core/shopping.ts";
 import { type IngredientHost, ingredientMenu, LEVEL_CHOICES, renderIngredients, statusKey } from "./ingredient-list.ts";
 import type KitchenPlugin from "./main.ts";
 import { EditItemModal, notifyError, PickModal, ReviewModal, segmented, TextModal } from "./modals.ts";
@@ -83,7 +83,7 @@ export class KitchenView extends FileView implements IngredientHost {
   async refresh() {
     const id = ++this.renderId;
     const data = await this.store.load();
-    const shopping = this.tab === "shopping" ? await this.store.loadShopping(this.week) : null;
+    const shopping = this.tab === "shopping" || this.tab === "plan" ? await this.store.loadShopping(this.week) : null;
     if (id !== this.renderId) return; // A newer refresh has started.
 
     const root = this.contentEl;
@@ -93,7 +93,7 @@ export class KitchenView extends FileView implements IngredientHost {
     root.empty();
     root.addClass("kitchen");
     this.renderTabs(root);
-    if (this.tab === "plan") this.renderPlan(root, data);
+    if (this.tab === "plan") this.renderPlan(root, data, boughtKeys(shopping ?? [], data.pantry));
     else if (this.tab === "shopping") this.renderShopping(root, data, shopping);
     else if (this.tab === "pantry") this.renderPantry(root, data);
     else this.renderRecipes(root, data);
@@ -167,7 +167,7 @@ export class KitchenView extends FileView implements IngredientHost {
 
   // ---- Plan ----
 
-  private renderPlan(root: HTMLElement, data: KitchenData) {
+  private renderPlan(root: HTMLElement, data: KitchenData, bought: ReadonlySet<string>) {
     this.renderWeekNav(root);
     const grid = root.createDiv({ cls: "kitchen-week" });
     const today = toIso(new Date());
@@ -178,9 +178,9 @@ export class KitchenView extends FileView implements IngredientHost {
       head.createEl("h4", { text: formatDate(date, { weekday: "long" }) });
       head.createSpan({ cls: "kitchen-muted", text: date === today ? "Today" : formatDate(date, { day: "numeric", month: "short" }) });
       for (const note of data.notes.filter((n) => n.date === date)) this.renderNote(day, note);
-      for (const meal of data.meals.filter((m) => m.date === date)) this.renderMeal(day, meal, data);
+      for (const meal of data.meals.filter((m) => m.date === date)) this.renderMeal(day, meal, data, bought);
       const loose = data.loose.filter((l) => l.date === date);
-      if (loose.length) this.renderLoose(day, date, loose, data.pantry);
+      if (loose.length) this.renderLoose(day, date, loose, data.pantry, bought);
       const bar = day.createDiv({ cls: "kitchen-day-add" });
       const add = bar.createEl("button", { cls: "kitchen-add-dinner", attr: { "data-focus": `add-${date}` } });
       setIcon(add.createSpan(), "plus");
@@ -226,7 +226,7 @@ export class KitchenView extends FileView implements IngredientHost {
   }
 
   /** A day's separate ingredients, on one card that works like a dinner's. */
-  private renderLoose(parent: HTMLElement, date: string, loose: LooseIngredient[], pantry: PantryItem[]) {
+  private renderLoose(parent: HTMLElement, date: string, loose: LooseIngredient[], pantry: PantryItem[], bought: ReadonlySet<string>) {
     const day = formatDate(date, { weekday: "long" });
     const cooked = loose.every((l) => l.cooked);
     const card = parent.createDiv({ cls: "kitchen-meal" });
@@ -242,7 +242,7 @@ export class KitchenView extends FileView implements IngredientHost {
     head.createSpan({ cls: "kitchen-meal-name", text: "Ingredients" });
     this.iconButton(head, "x", `Remove ${day}'s ingredients`, () => this.run(() => this.store.editPlan((t) => removeMeals(t, loose))));
     if (cooked) card.createDiv({ cls: "kitchen-muted", text: loose.map((l) => l.title).join(", ") });
-    else renderIngredients(this, card, loose.filter((l) => !l.cooked).flatMap((l) => l.ingredients.map((ing) => ({ ing, meal: l }))), pantry);
+    else renderIngredients(this, card, loose.filter((l) => !l.cooked).flatMap((l) => l.ingredients.map((ing) => ({ ing, meal: l }))), pantry, bought);
   }
 
   private pickRecipe(data: KitchenData, date: string) {
@@ -259,7 +259,7 @@ export class KitchenView extends FileView implements IngredientHost {
       this.run(() => this.store.editPlan((t) => addMeal(t, date, this.store.linkTo(r.file))))).open();
   }
 
-  private renderMeal(parent: HTMLElement, meal: PlannedMeal, data: KitchenData) {
+  private renderMeal(parent: HTMLElement, meal: PlannedMeal, data: KitchenData, bought: ReadonlySet<string>) {
     const card = parent.createDiv({ cls: "kitchen-meal" });
     card.toggleClass("is-cooked", meal.cooked);
     const head = card.createDiv({ cls: "kitchen-meal-head" });
@@ -287,7 +287,7 @@ export class KitchenView extends FileView implements IngredientHost {
       return;
     }
     this.renderScale(card, meal, recipe.servings);
-    renderIngredients(this, card, meal.ingredients.map((ing) => ({ ing, meal })), data.pantry);
+    renderIngredients(this, card, meal.ingredients.map((ing) => ({ ing, meal })), data.pantry, bought);
   }
 
   /** The scale factor, stepped by halves, and the servings it makes, which can be typed in directly. */

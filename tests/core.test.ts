@@ -6,7 +6,7 @@ import { covers, nameKey, parseIngredient, parseIngredientLine, scaleIngredient,
 import { addAlias, editItem, EMPTY_PANTRY, findItem, pantryName, parsePantry, removeAlias, removeItem, setLevel, statusOf } from "../src/core/pantry.ts";
 import { addMeal, addNote, editNote, setIngredients, EMPTY_PLAN, parsePlan, removeMeal, setCooked, setScale, isNotBuying, setNotBuying } from "../src/core/plan.ts";
 import { parseRecipe, parseServings, renderRecipe } from "../src/core/recipe.ts";
-import { addExtra, buildShopping, parseShopping, removeLines, renderShopping, setChecked } from "../src/core/shopping.ts";
+import { addExtra, boughtKeys, buildShopping, parseShopping, removeLines, renderShopping, setChecked } from "../src/core/shopping.ts";
 
 test("weeks start on the configured day and cross year ends", () => {
   assert.equal(startOfWeek("2026-12-28", 1), "2026-12-28");
@@ -427,4 +427,16 @@ test("shopping: separate ingredients show their days", () => {
   assert.match(md, /- \[x\] Salmon fillets · 3 · \[\[Meal Plan\|Monday\]\], \[\[Meal Plan\|Friday\]\]\n/);
   assert.deepEqual(parseShopping(md)[1]!.recipes, ["Meal Plan|Monday", "Meal Plan|Friday"]);
   assert.equal(update(md), md, "stable");
+});
+
+test("shopping: ticked ingredients the pantry doesn't track count as bought", () => {
+  const pantry = parsePantry(PANTRY);
+  const bought = (md: string) => [...boughtKeys(parseShopping(md), pantry)];
+  const update = (amount: string, md = "") => renderShopping("2027-01-04", buildShopping([recipe("A", amount, "3 eggs", "1 lime")], pantry), pantry, md);
+  let md = update("2 large leeks, sliced");
+  assert.deepEqual(bought(md), []);
+  for (const name of ["Leeks", "Eggs"]) md = setChecked(md, parseShopping(md).find((l) => l.name === name)!, true);
+  assert.deepEqual(bought(md), [parseIngredient("2 large leeks, sliced").key], "eggs are in the pantry as Out, so they wait for a restock");
+  assert.deepEqual(bought(update("4 leeks", md)), [], "more is needed than was bought");
+  assert.deepEqual(bought("## To buy\n\n- [ ] Leeks · 4\n\n## Extras\n\n- [x] Leeks · 1\n"), [], "a tick in Extras isn't the dinner's");
 });

@@ -35,7 +35,7 @@ a.kitchen-meal-name:hover { text-decoration: underline; }
 .kitchen button.kitchen-ingredient { display: flex; align-items: flex-start; justify-content: flex-start; gap: var(--size-4-2); width: 100%; height: auto; padding: 3px var(--size-2-2); background: none; box-shadow: none; text-align: left; white-space: normal; font-size: var(--font-ui-small); line-height: 1.35; }
 .kitchen button.kitchen-ingredient:hover { background: var(--background-modifier-hover); }
 .kitchen-icon { flex: none; display: inline-flex; padding-top: 1px; --icon-size: 14px; }
-.kitchen-ingredient.is-pantry .kitchen-icon { color: var(--text-success); }
+.kitchen-ingredient:is(.is-pantry, .is-bought) .kitchen-icon { color: var(--text-success); }
 .kitchen-ingredient.is-low .kitchen-icon, .kitchen-tag { color: var(--text-warning); }
 .kitchen-ingredient.is-shop .kitchen-icon { color: var(--text-error); }
 .kitchen button.kitchen-ingredient.is-skip { color: var(--text-muted); }

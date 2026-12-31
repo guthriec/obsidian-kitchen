@@ -15,18 +15,28 @@ export interface IngredientHost {
   showInPantry(key: string): Promise<void>;
 }
 
-const STATUS_ICON: Record<Status | "skip", string> = { pantry: "check", low: "battery-low", shop: "shopping-cart", skip: "circle-slash" };
+/** `skip` and `bought` are ingredients the pantry doesn't have, but that need no more shopping. */
+type RowStatus = Status | "skip" | "bought";
+const STATUS_ICON: Record<RowStatus, string> = { pantry: "check", low: "battery-low", shop: "shopping-cart", skip: "circle-slash", bought: "check" };
 export const LEVEL_CHOICES = LEVELS.map((value) => ({ value, label: LEVEL_LABEL[value] }));
 export const statusKey = ({ name }: { name: string }) => parseIngredient(name).key;
 
-/** A recipe's ingredients, split by where they come from. Shared by the plan, the recipes tab and recipe notes. */
-export function renderIngredients(host: IngredientHost, card: HTMLElement, ingredients: { ing: Ingredient; meal?: Meal }[], pantry: PantryItem[]) {
+/**
+ * A recipe's ingredients, split by where they come from. Shared by the plan, the recipes tab and recipe notes.
+ * `bought` has the keys of ingredients ticked on the week's shopping list, where there is a week.
+ */
+export function renderIngredients(
+  host: IngredientHost, card: HTMLElement, ingredients: { ing: Ingredient; meal?: Meal }[], pantry: PantryItem[], bought: ReadonlySet<string> = new Set(),
+) {
   const checked = ingredients.map(({ ing, meal }) => {
-    const { status } = statusOf(pantry, ing);
-    return { ing, meal, status: status === "shop" && meal && isNotBuying(meal, ing) ? "skip" as const : status };
+    let status: RowStatus = statusOf(pantry, ing).status;
+    if (status === "shop" && meal && isNotBuying(meal, ing)) status = "skip";
+    else if (status === "shop" && bought.has(ing.key)) status = "bought";
+    return { ing, meal, status };
   });
   const groups = [
     ["To buy", checked.filter((c) => c.status === "shop")],
+    ["Bought", checked.filter((c) => c.status === "bought")],
     ["Not buying", checked.filter((c) => c.status === "skip")],
     ["From the pantry", checked.filter((c) => c.status === "pantry" || c.status === "low")],
   ] as const;
@@ -37,7 +47,7 @@ export function renderIngredients(host: IngredientHost, card: HTMLElement, ingre
   }
 }
 
-function renderIngredient(host: IngredientHost, parent: HTMLElement, ing: Ingredient, status: Status | "skip", pantry: PantryItem[], meal?: Meal) {
+function renderIngredient(host: IngredientHost, parent: HTMLElement, ing: Ingredient, status: RowStatus, pantry: PantryItem[], meal?: Meal) {
   const row = parent.createEl("button", { cls: `kitchen-ingredient is-${status}` });
   setIcon(row.createSpan({ cls: "kitchen-icon" }), STATUS_ICON[status]);
   row.createSpan({ text: ing.raw });

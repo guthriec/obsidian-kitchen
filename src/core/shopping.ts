@@ -78,6 +78,14 @@ export function parseShopping(markdown: string): ParsedLine[] {
   return out;
 }
 
+/**
+ * Keys of the ingredients ticked as bought that the pantry doesn't track. Tracked ones count once they are restocked.
+ * Extras are left out: a tick there that is enough for a dinner moves to the dinner's own line when the list updates.
+ */
+export function boughtKeys(list: ShoppingLine[], pantry: PantryItem[]): Set<string> {
+  return new Set(list.filter((l) => l.checked && l.section !== "extras").map((l) => nameKey(l.name)).filter((key) => !findItem(pantry, key)));
+}
+
 const render = (l: ShoppingLine) =>
   `- [${l.checked ? "x" : " "}] ` +
   [l.name, l.amount, l.recipes.map((r) => `[[${r}]]`).join(", ")].filter(Boolean).join(" · ");
