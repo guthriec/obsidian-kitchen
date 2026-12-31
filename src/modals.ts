@@ -1,6 +1,6 @@
 import { type App, type FuzzyMatch, FuzzySuggestModal, Modal, Notice, Setting } from "obsidian";
 import { nameKey, parseIngredient } from "./core/ingredients.ts";
-import { findItem, isTracked, LEVEL_LABEL, type Listing, type PantryItem, pantryName } from "./core/pantry.ts";
+import { findItem, isTracked, LEVEL_LABEL, LEVELS, type Listing, type PantryItem, pantryName } from "./core/pantry.ts";
 import type { RecipeDraft } from "./core/recipe.ts";
 
 export function notifyError(e: unknown): void {
@@ -60,7 +60,7 @@ export class MatchModal extends FuzzySuggestModal<MatchChoice> {
     const key = parseIngredient(query).key;
     const existing = findItem(this.listed, key);
     const add = (level: Listing): MatchChoice => ({ name: pantryName(query), aliases: [], level, isNew: true });
-    const extras = existing ? [existing] : [this.choices.find((c) => nameKey(c.name) === key) ?? add("none"), add("plenty"), add("out")];
+    const extras = existing ? [existing] : [this.choices.find((c) => nameKey(c.name) === key) ?? add("none"), ...LEVELS.map(add)];
     for (const item of extras) {
       if (!found.some((f) => f.item === item)) found.push({ item, match: { score: 0, matches: [] } });
     }
