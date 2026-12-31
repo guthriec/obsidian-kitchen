@@ -1,5 +1,5 @@
 import { covers, type Ingredient, nameKey, totalAmount } from "./ingredients.ts";
-import { findItem, type PantryItem, statusOf } from "./pantry.ts";
+import { findItem, isTracked, type PantryItem, sharedKey, statusOf } from "./pantry.ts";
 
 export interface PlannedRecipe { link: string; ingredients: Ingredient[] }
 
@@ -38,7 +38,7 @@ export function buildShopping(planned: PlannedRecipe[], pantry: PantryItem[]): S
     }
   }
   for (const item of pantry) {
-    if (item.level !== "plenty" && !groups.has(item.key)) {
+    if (isTracked(item) && item.level !== "plenty" && !groups.has(item.key)) {
       groups.set(item.key, { section: item.level, name: item.name, items: [], recipes: new Set() });
     }
   }
@@ -83,7 +83,8 @@ export function parseShopping(markdown: string): ParsedLine[] {
  * Extras are left out: a tick there that is enough for a dinner moves to the dinner's own line when the list updates.
  */
 export function boughtKeys(list: ShoppingLine[], pantry: PantryItem[]): Set<string> {
-  return new Set(list.filter((l) => l.checked && l.section !== "extras").map((l) => nameKey(l.name)).filter((key) => !findItem(pantry, key)));
+  return new Set(list.filter((l) => l.checked && l.section !== "extras").map((l) => sharedKey(pantry, nameKey(l.name)))
+    .filter((key) => !isTracked(findItem(pantry, key))));
 }
 
 const render = (l: ShoppingLine) =>
@@ -108,7 +109,7 @@ export function renderShopping(
   weekStart: string, wanted: ShoppingLine[], pantry: PantryItem[], existing = "", knownKeys: ReadonlySet<string> = new Set(),
 ): string {
   // Compare by pantry item, so a tick carries over when "Minced garlic" is matched to "Garlic".
-  const keyOf = (l: ShoppingLine) => findItem(pantry, nameKey(l.name))?.key ?? nameKey(l.name);
+  const keyOf = (l: ShoppingLine) => sharedKey(pantry, nameKey(l.name));
   const old = parseShopping(existing).filter((l) => l.section !== "extras");
   const wantedKeys = new Set(wanted.map(keyOf));
   const extraLines = parseShopping(existing).filter((l) => l.section === "extras");
@@ -128,7 +129,7 @@ export function renderShopping(
   const rescued = old.filter((l) => {
     if (wantedKeys.has(keyOf(l))) return false;
     const key = nameKey(l.name);
-    const typedByUser = !l.recipes.length && (l.section === "buy" || !(findItem(pantry, key) || knownKeys.has(key)));
+    const typedByUser = !l.recipes.length && (l.section === "buy" || !(isTracked(findItem(pantry, key)) || knownKeys.has(key)));
     return typedByUser || (l.checked && statusOf(pantry, { key: nameKey(l.name) }).status !== "pantry");
   });
   const extras = splitExtras(existing).extras.split("\n").filter((l) => !absorbed.has(l)).join("\n").trim();

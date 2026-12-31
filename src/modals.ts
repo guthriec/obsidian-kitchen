@@ -1,6 +1,6 @@
 import { type App, type FuzzyMatch, FuzzySuggestModal, Modal, Notice, Setting } from "obsidian";
 import { nameKey, parseIngredient } from "./core/ingredients.ts";
-import { findItem, type Level, LEVEL_LABEL, type PantryItem, pantryName } from "./core/pantry.ts";
+import { findItem, isTracked, LEVEL_LABEL, type Listing, type PantryItem, pantryName } from "./core/pantry.ts";
 import type { RecipeDraft } from "./core/recipe.ts";
 
 export function notifyError(e: unknown): void {
@@ -25,44 +25,59 @@ export class PickModal<T> extends FuzzySuggestModal<T> {
   onChooseItem(item: T) { this.onPick(item); }
 }
 
-type PantryChoice = Pick<PantryItem, "name" | "aliases"> & { newLevel?: Level };
+/** `isNew` marks an offer to add what was typed, rather than something that already exists. */
+interface MatchChoice { name: string; aliases: string[]; level: Listing; isNew?: boolean }
 
-/** Search the pantry, with an option to add what was typed when it isn't there yet. */
-export class PantryPickModal extends FuzzySuggestModal<PantryChoice> {
-  private pantry: PantryItem[];
-  /** `newLevel` is set when the item isn't in the pantry yet. */
-  private onPick: (name: string, newLevel?: Level) => void;
+/** Pick what an ingredient is the same as: a pantry item, any other ingredient in use, or a new name. */
+export class MatchModal extends FuzzySuggestModal<MatchChoice> {
+  private listed: PantryItem[];
+  private choices: MatchChoice[];
+  private onPick: (name: string, level: Listing) => void;
 
-  constructor(app: App, placeholder: string, pantry: PantryItem[], onPick: (name: string, newLevel?: Level) => void) {
+  constructor(app: App, name: string, pantry: PantryItem[], ingredients: string[], onPick: (name: string, level: Listing) => void) {
     super(app);
-    this.pantry = pantry;
+    const own = nameKey(name);
+    this.listed = pantry.filter((i) => i.key !== own);
+    const others = new Map<string, MatchChoice>();
+    for (const ing of ingredients) {
+      const key = nameKey(ing);
+      if (key !== own && !others.has(key) && !findItem(pantry, key)) others.set(key, { name: pantryName(ing), aliases: [], level: "none" });
+    }
+    this.choices = [
+      ...[...this.listed].sort((a, b) => Number(!isTracked(a)) - Number(!isTracked(b))),
+      ...[...others.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    ];
     this.onPick = onPick;
-    this.setPlaceholder(placeholder);
-    this.emptyStateText = "Type a name to add it to your pantry.";
+    this.setPlaceholder(`"${name}" is the same as…`);
+    this.emptyStateText = "Type the name to use instead.";
   }
-  getItems(): PantryChoice[] { return this.pantry; }
-  getItemText({ name, aliases }: PantryChoice) { return [name, ...aliases].join(", "); }
+  getItems(): MatchChoice[] { return this.choices; }
+  getItemText({ name, aliases }: MatchChoice) { return [name, ...aliases].join(", "); }
 
-  getSuggestions(query: string): FuzzyMatch<PantryChoice>[] {
+  getSuggestions(query: string): FuzzyMatch<MatchChoice>[] {
     const found = super.getSuggestions(query);
     if (!query.trim()) return found;
-    const existing = findItem(this.pantry, parseIngredient(query).key);
-    const extras: PantryChoice[] = existing
-      ? [existing]
-      : (["plenty", "out"] as const).map((newLevel) => ({ name: pantryName(query), aliases: [], newLevel }));
+    const key = parseIngredient(query).key;
+    const existing = findItem(this.listed, key);
+    const add = (level: Listing): MatchChoice => ({ name: pantryName(query), aliases: [], level, isNew: true });
+    const extras = existing ? [existing] : [this.choices.find((c) => nameKey(c.name) === key) ?? add("none"), add("plenty"), add("out")];
     for (const item of extras) {
       if (!found.some((f) => f.item === item)) found.push({ item, match: { score: 0, matches: [] } });
     }
     return found;
   }
 
-  renderSuggestion(match: FuzzyMatch<PantryChoice>, el: HTMLElement) {
-    const { name, newLevel } = match.item;
-    if (newLevel) el.setText(`Add "${name}" to pantry: ${LEVEL_LABEL[newLevel]}`);
-    else super.renderSuggestion(match, el);
+  renderSuggestion(match: FuzzyMatch<MatchChoice>, el: HTMLElement) {
+    const { name, level, isNew } = match.item;
+    if (isNew) {
+      el.setText(level === "none" ? `Use "${name}" without adding it to the pantry` : `Add "${name}" to pantry: ${LEVEL_LABEL[level]}`);
+      return;
+    }
+    super.renderSuggestion(match, el);
+    if (level === "none") el.createSpan({ cls: "kitchen-muted", text: " (not in pantry)" });
   }
 
-  onChooseItem({ name, newLevel }: PantryChoice) { this.onPick(name, newLevel); }
+  onChooseItem({ name, level }: MatchChoice) { this.onPick(name, level); }
 }
 
 type SaveItem = (name: string, aliases: string[], combine: string[]) => Promise<void>;
@@ -75,7 +90,8 @@ export class EditItemModal extends Modal {
   constructor(app: App, item: PantryItem, pantry: PantryItem[], save: SaveItem) {
     super(app);
     this.item = item;
-    this.others = pantry.filter((i) => i.key !== item.key);
+    // Combining a pantry item into something outside the pantry would lose its level.
+    this.others = pantry.filter((i) => i.key !== item.key && (isTracked(item) || !isTracked(i)));
     this.save = save;
   }
 
@@ -92,7 +108,7 @@ export class EditItemModal extends Modal {
     const warning = createDiv({ cls: "kitchen-combine", attr: { "aria-live": "polite" } });
     const explain = () => {
       const gone = [...picked].filter(listed).map((i) => i.name).join(", ");
-      warning.setText(gone && `Saving combines ${gone} into this item, which stays at ${LEVEL_LABEL[this.item.level]}.`);
+      warning.setText(gone && `Saving combines ${gone} into this item${isTracked(this.item) ? `, which stays at ${LEVEL_LABEL[this.item.level]}` : ""}.`);
     };
     names.addTextArea((t) => {
       t.setValue(aliases.join("\n")).onChange((v) => { aliases = v.split("\n"); explain(); });

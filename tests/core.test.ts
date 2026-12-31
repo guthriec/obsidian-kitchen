@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { addDays, startOfWeek, weekDates, weekToShow } from "../src/core/dates.ts";
 import { addProperties, splitFrontmatter } from "../src/core/frontmatter.ts";
 import { covers, nameKey, parseIngredient, parseIngredientLine, scaleIngredient, totalAmount } from "../src/core/ingredients.ts";
-import { addAlias, editItem, EMPTY_PANTRY, findItem, pantryName, parsePantry, removeAlias, removeItem, setLevel, statusOf } from "../src/core/pantry.ts";
+import { addAlias, editItem, EMPTY_PANTRY, findItem, matchTo, pantryName, parsePantry, removeAlias, removeItem, setLevel, statusOf } from "../src/core/pantry.ts";
 import { addMeal, addNote, editNote, setIngredients, EMPTY_PLAN, parsePlan, removeMeal, setCooked, setScale, isNotBuying, setNotBuying } from "../src/core/plan.ts";
 import { parseRecipe, parseServings, renderRecipe } from "../src/core/recipe.ts";
 import { addExtra, boughtKeys, buildShopping, parseShopping, removeLines, renderShopping, setChecked } from "../src/core/shopping.ts";
@@ -439,4 +439,35 @@ test("shopping: ticked ingredients the pantry doesn't track count as bought", ()
   assert.deepEqual(bought(md), [parseIngredient("2 large leeks, sliced").key], "eggs are in the pantry as Out, so they wait for a restock");
   assert.deepEqual(bought(update("4 leeks", md)), [], "more is needed than was bought");
   assert.deepEqual(bought("## To buy\n\n- [ ] Leeks · 4\n\n## Extras\n\n- [x] Leeks · 1\n"), [], "a tick in Extras isn't the dinner's");
+});
+
+test("matches between things outside the pantry are kept without stocking them", () => {
+  let md = matchTo(PANTRY, "scallions", "spring onions");
+  assert.equal(md, `${PANTRY}\n## Not in pantry\n\n- Spring onions (aka scallions)\n`);
+  assert.equal(matchTo(md, "scallions", "Spring onions"), md, "again");
+  md = matchTo(md, "green onions", "Scallions");
+  assert.match(md, /- Spring onions \(aka scallions, green onions\)\n/, "picking another name finds the same item");
+  assert.equal(statusOf(parsePantry(md), parseIngredient("2 scallions")).status, "shop");
+
+  // Matching the shared name itself brings its other names along, also when picking one of them.
+  assert.match(matchTo(md, "Spring onions", "Salad onions"), /pantry\n\n- Salad onions \(aka Spring onions, scallions, green onions\)\n+$/);
+  assert.match(matchTo(md, "Spring onions", "scallions"), /pantry\n\n- Scallions \(aka Spring onions, green onions\)\n+$/);
+  assert.match(matchTo(md, "Spring onions", "Rice"), /- Rice \(aka Spring onions, scallions, green onions\)\n[^]*pantry\n+$/);
+  assert.match(matchTo(md, "Spring onions", "Leeks", "out"), /- Eggs\n- Leeks \(aka Spring onions, scallions, green onions\)\n/);
+
+  // Adding it to the pantry under any name keeps the names; without any it isn't worth listing.
+  assert.match(setLevel(md, "scallions", "low"), /beans\)\n- Spring onions \(aka scallions, green onions\)\n/);
+  assert.doesNotMatch(removeAlias(removeAlias(md, "scallions"), "green onions"), /onion/);
+  assert.match(editItem(md, "spring onion", "Spring onions", ["scallions"]), /- Spring onions \(aka scallions\)\n/);
+  assert.doesNotMatch(editItem(md, "spring onion", "Spring onions", []), /onion/);
+});
+
+test("shopping: things matched outside the pantry share a line and a tick", () => {
+  const plan = [recipe("A", "2 scallions"), recipe("B", "3 spring onions")];
+  const pantry = parsePantry("## Not in pantry\n\n- Spring onions (aka scallions)\n- Coriander (aka cilantro)\n");
+  let md = renderShopping("2027-01-04", buildShopping(plan, pantry), pantry);
+  assert.deepEqual(parseShopping(md).map((l) => [l.section, l.name, l.amount]), [["buy", "Spring onions", "5"]], "and nothing to restock");
+  md = setChecked(md, parseShopping(md)[0]!, true);
+  assert.deepEqual([...boughtKeys(parseShopping(md), pantry)], ["spring onion"]);
+  assert.equal(renderShopping("2027-01-04", buildShopping(plan, pantry), pantry, md), md, "stable");
 });

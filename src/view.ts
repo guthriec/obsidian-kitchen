@@ -2,7 +2,7 @@ import { FileView, Keymap, Notice, setIcon, type ViewStateResult, type Workspace
 import { addDays, formatDate, toIso, weekDates, weekToShow } from "./core/dates.ts";
 import { formatNumber, type Ingredient } from "./core/ingredients.ts";
 import {
-  editItem, findItem, type Level, LEVEL_LABEL, LEVELS, type PantryItem, pantryName, removeItem, setLevel, statusOf,
+  editItem, findItem, isTracked, type Level, LEVEL_LABEL, LEVELS, type PantryItem, pantryName, removeItem, setLevel, sharedKey, statusOf,
 } from "./core/pantry.ts";
 import { addMeal, addNote, editNote, type Meal, removeMeal, removeMeals, setCooked, setIngredients, setScale } from "./core/plan.ts";
 import { addExtra, boughtKeys, type ParsedLine, removeLines, RESTOCK, RESTOCK_TITLE, type Section, SECTION_TITLE, setChecked } from "./core/shopping.ts";
@@ -32,6 +32,8 @@ export class KitchenView extends FileView implements IngredientHost {
   private renderId = 0;
   /** Key of the pantry item to point out after jumping to it. */
   private highlight: string | null = null;
+  /** Whether the list of other names for things outside the pantry is unfolded. */
+  private showUntracked = false;
 
   constructor(leaf: WorkspaceLeaf, plugin: KitchenPlugin) {
     super(leaf);
@@ -328,10 +330,10 @@ export class KitchenView extends FileView implements IngredientHost {
 
   /** After cooking, ask what happened to each pantry item the recipe used. */
   private reviewUsed(title: string, ingredients: Ingredient[], pantry: PantryItem[]) {
-    const used = new Map<string, PantryItem>();
+    const used = new Map<string, PantryItem & { level: Level }>();
     for (const ing of ingredients) {
       const { item, status } = statusOf(pantry, ing);
-      if (item && status !== "shop") used.set(item.key, item);
+      if (isTracked(item) && status !== "shop") used.set(item.key, item);
     }
     if (!used.size) return;
     const items = [...used.values()];
@@ -358,7 +360,7 @@ export class KitchenView extends FileView implements IngredientHost {
     }
     const week = this.week;
     // Only what the pantry already tracks. Anything else stays ticked on the list, which marks it as bought.
-    const done = list.filter((l) => l.checked && findItem(data.pantry, statusKey(l)));
+    const done = list.filter((l) => l.checked && isTracked(findItem(data.pantry, statusKey(l))));
     const put = bar.createEl("button", { text: "Restock pantry", attr: { "aria-label": "Update the pantry items you ticked" } });
     put.disabled = !done.length;
     put.onclick = () => this.putAway(week, done);
@@ -431,17 +433,20 @@ export class KitchenView extends FileView implements IngredientHost {
 
     const typed = () => {
       const text = input.value.trim();
-      return { text, key: statusKey({ name: text }), existing: text ? findItem(data.pantry, statusKey({ name: text })) : undefined };
+      const key = sharedKey(data.pantry, statusKey({ name: text }));
+      const item = text ? findItem(data.pantry, key) : undefined;
+      // Something outside the pantry can still be added, under the name it is listed by.
+      return { text, key, item, existing: isTracked(item) ? item : undefined };
     };
     const draw = () => {
-      const { text, existing } = typed();
+      const { text, item, existing } = typed();
       add.toggle(!!text && !existing);
       addOut.toggle(!!text && !existing);
-      add.setText(`Add "${pantryName(text)}"`); // Shows exactly what will be saved.
+      add.setText(`Add "${item?.name ?? pantryName(text)}"`); // Shows exactly what will be saved.
       const query = text.toLowerCase();
       list.empty();
       this.renderPantryItems(list, data.pantry.filter((i) =>
-        i === existing || [i.name, ...i.aliases].some((n) => n.toLowerCase().includes(query))), data.pantry);
+        i === item || [i.name, ...i.aliases].some((n) => n.toLowerCase().includes(query))), data.pantry, !!query);
     };
     input.oninput = () => { this.drafts["pantry"] = input.value; draw(); };
     const submit = (level: Level) => {
@@ -458,10 +463,10 @@ export class KitchenView extends FileView implements IngredientHost {
     draw();
   }
 
-  private renderPantryItems(root: HTMLElement, shown: PantryItem[], pantry: PantryItem[]) {
-    if (!shown.length) {
+  private renderPantryItems(root: HTMLElement, shown: PantryItem[], pantry: PantryItem[], searching: boolean) {
+    if (!shown.some(isTracked)) {
       root.createDiv({ cls: "kitchen-empty" }).createEl("p", {
-        text: pantry.length ? "Not in your pantry yet." : "Your pantry is empty. Add what you keep at home, such as rice, olive oil or eggs.",
+        text: pantry.some(isTracked) ? "Not in your pantry yet." : "Your pantry is empty. Add what you keep at home, such as rice, olive oil or eggs.",
       });
     }
     for (const level of LEVELS) {
@@ -469,17 +474,34 @@ export class KitchenView extends FileView implements IngredientHost {
       if (!items.length) continue;
       root.createEl("h4", { text: `${LEVEL_LABEL[level]} (${items.length})` });
       for (const item of items) {
-        const row = root.createDiv({ cls: "kitchen-row" });
-        row.toggleClass("is-highlighted", item.key === this.highlight);
-        const name = row.createEl("button", { cls: "kitchen-row-button", attr: { "data-focus": `edit-${item.key}` } });
-        const text = name.createDiv({ cls: "kitchen-row-name", text: item.name });
-        name.onclick = () => new EditItemModal(this.app, item, pantry, (n, aliases, combine) =>
-          this.store.editPantry((t) => editItem(t, item.key, n, aliases, combine))).open();
-        if (item.aliases.length) text.createDiv({ cls: "kitchen-muted", text: `Also matches: ${item.aliases.join(", ")}` });
-        segmented(row, item.name, LEVEL_CHOICES, item.level, (v) => this.run(() => this.store.editPantry((t) => setLevel(t, item.name, v))));
+        const row = this.renderPantryItem(root, item, pantry);
+        segmented(row, item.name, LEVEL_CHOICES, level, (v) => this.run(() => this.store.editPantry((t) => setLevel(t, item.name, v))));
         this.iconButton(row, "trash-2", `Remove ${item.name}`, () => this.run(() => this.store.editPantry((t) => removeItem(t, item.key))));
       }
     }
+    const untracked = shown.filter((i) => !isTracked(i)).sort((a, b) => a.name.localeCompare(b.name));
+    if (!untracked.length) return;
+    const details = root.createEl("details", { cls: "kitchen-untracked" });
+    details.open = searching || this.showUntracked;
+    details.ontoggle = () => { if (!searching && details.isConnected) this.showUntracked = details.open; };
+    details.createEl("summary", { text: `Not in pantry (${untracked.length})`, attr: { "data-focus": "untracked" } });
+    details.createDiv({ cls: "kitchen-muted", text: "Ingredients that go by several names. The shopping list combines them." });
+    for (const item of untracked) {
+      const row = this.renderPantryItem(details, item, pantry);
+      this.iconButton(row, "trash-2", `Forget the other names for ${item.name}`, () => this.run(() => this.store.editPantry((t) => removeItem(t, item.key))));
+    }
+  }
+
+  /** An item's names, which open its editor. */
+  private renderPantryItem(root: HTMLElement, item: PantryItem, pantry: PantryItem[]): HTMLElement {
+    const row = root.createDiv({ cls: "kitchen-row" });
+    row.toggleClass("is-highlighted", item.key === this.highlight);
+    const name = row.createEl("button", { cls: "kitchen-row-button", attr: { "data-focus": `edit-${item.key}` } });
+    const text = name.createDiv({ cls: "kitchen-row-name", text: item.name });
+    name.onclick = () => new EditItemModal(this.app, item, pantry, (n, aliases, combine) =>
+      this.store.editPantry((t) => editItem(t, item.key, n, aliases, combine))).open();
+    if (item.aliases.length) text.createDiv({ cls: "kitchen-muted", text: `Also matches: ${item.aliases.join(", ")}` });
+    return row;
   }
 
   // ---- Recipes ----

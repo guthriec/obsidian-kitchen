@@ -2,7 +2,7 @@ import { type App, normalizePath, type TFile, TFolder } from "obsidian";
 import { addDays, startOfWeek, toIso, type ViewedWeek, weekday, weekToShow } from "./core/dates.ts";
 import { addProperties, splitFrontmatter } from "./core/frontmatter.ts";
 import { type Ingredient, parseIngredientLine, scaleIngredient } from "./core/ingredients.ts";
-import { EMPTY_PANTRY, type PantryItem, parsePantry } from "./core/pantry.ts";
+import { EMPTY_PANTRY, isTracked, type PantryItem, parsePantry } from "./core/pantry.ts";
 import { EMPTY_PLAN, isNotBuying, type Meal, parsePlan } from "./core/plan.ts";
 import { parseRecipe, parseServings, type RecipeDraft, renderRecipe } from "./core/recipe.ts";
 import { buildShopping, parseShopping, type ParsedLine, renderShopping } from "./core/shopping.ts";
@@ -57,6 +57,7 @@ export class KitchenStore {
   private hasIndexed = false;
   /** Every pantry item seen in this session, including ones removed since. */
   private knownPantryKeys = new Set<string>();
+  private hadPantryItems = false;
   private app: App;
   private settings: () => KitchenSettings;
 
@@ -224,7 +225,8 @@ export class KitchenStore {
       this.read({ tab: "plan" }),
     ]);
     const pantryItems = parsePantry(pantry ?? "");
-    for (const { key } of pantryItems) this.knownPantryKeys.add(key);
+    if (pantryItems.length) this.hadPantryItems = true;
+    for (const { key } of pantryItems.filter(isTracked)) this.knownPantryKeys.add(key);
     recipes.sort((a, b) => a.name.localeCompare(b.name));
     const planPath = this.planPath;
     const byPath = new Map(recipes.map((r) => [r.file.path, r]));
@@ -276,7 +278,7 @@ export class KitchenStore {
       await this.indexed();
       // A missing plan or pantry is usually about to come back, from a sync or an undo. Updating the
       // lists without it would clear them, along with everything ticked.
-      if (!this.locate({ tab: "plan" }) || (this.knownPantryKeys.size && !this.locate({ tab: "pantry" }))) return;
+      if (!this.locate({ tab: "plan" }) || (this.hadPantryItems && !this.locate({ tab: "pantry" }))) return;
       const data = await this.load();
       const { firstDay } = this.settings();
       const planned = [...data.meals, ...data.loose].filter((m) => !m.cooked && m.ingredients).map((m) => startOfWeek(m.date, firstDay));

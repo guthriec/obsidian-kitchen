@@ -1,8 +1,8 @@
 import { type App, Menu, setIcon } from "obsidian";
 import { type Ingredient, nameKey, parseIngredient } from "./core/ingredients.ts";
-import { addAlias, findItem, LEVEL_LABEL, LEVELS, type PantryItem, pantryName, removeAlias, setLevel, type Status, statusOf } from "./core/pantry.ts";
+import { findItem, isTracked, LEVEL_LABEL, LEVELS, type PantryItem, matchTo, pantryName, removeAlias, setLevel, sharedKey, type Status, statusOf } from "./core/pantry.ts";
 import { isNotBuying, type Meal, setNotBuying } from "./core/plan.ts";
-import { PantryPickModal } from "./modals.ts";
+import { MatchModal } from "./modals.ts";
 import type { KitchenStore } from "./store.ts";
 
 /** What the ingredient list needs from the place showing it. */
@@ -31,7 +31,7 @@ export function renderIngredients(
   const checked = ingredients.map(({ ing, meal }) => {
     let status: RowStatus = statusOf(pantry, ing).status;
     if (status === "shop" && meal && isNotBuying(meal, ing)) status = "skip";
-    else if (status === "shop" && bought.has(ing.key)) status = "bought";
+    else if (status === "shop" && bought.has(sharedKey(pantry, ing.key))) status = "bought";
     return { ing, meal, status };
   });
   const groups = [
@@ -70,18 +70,20 @@ export function ingredientMenu(host: IngredientHost, e: MouseEvent, name: string
   const item = findItem(pantry, key);
   const edit = (fn: (text: string) => string) => host.run(() => host.store.editPantry(fn));
   for (const { value, label } of LEVEL_CHOICES) {
-    menu.addItem((i) => i.setTitle(`${item ? item.name : `Add "${pantryName(name)}" to pantry`}: ${label}`).setChecked(item?.level === value)
+    menu.addItem((i) => i.setTitle(`${isTracked(item) ? item.name : `Add "${item?.name ?? pantryName(name)}" to pantry`}: ${label}`).setChecked(item?.level === value)
       .onClick(() => edit((t) => setLevel(t, item?.name ?? name, value))));
   }
   menu.addSeparator();
-  if (item) menu.addItem((i) => i.setTitle("Show in pantry").setIcon("package").onClick(() => host.run(() => host.showInPantry(item.key))));
-  // An ingredient with the item's own name needs no match.
-  if (item?.key !== key) {
-    menu.addItem((i) => i.setTitle(item ? "Match to a different pantry item…" : "Match to a pantry item…").setIcon("link").onClick(() =>
-      new PantryPickModal(host.app, `"${name}" is the same as…`, pantry, (picked, newLevel) => edit((t) =>
-        addAlias(newLevel ? setLevel(t, picked, newLevel) : t, statusKey({ name: picked }), name))).open()));
+  if (isTracked(item)) menu.addItem((i) => i.setTitle("Show in pantry").setIcon("package").onClick(() => host.run(() => host.showInPantry(item.key))));
+  // A pantry item's own name can't be matched to something else. Those are combined in the Pantry tab.
+  if (!isTracked(item) || item.key !== key) {
+    menu.addItem((i) => i.setTitle(item && item.key !== key ? "Same as something else…" : "Same as…").setIcon("link").onClick(() => host.run(async () => {
+      const { recipes, loose } = await host.store.load();
+      const names = [...recipes.flatMap((r) => r.ingredients ?? []), ...loose.flatMap((l) => l.ingredients)].map((ing) => ing.name);
+      new MatchModal(host.app, name, pantry, names, (picked, level) => edit((t) => matchTo(t, name, picked, level))).open();
+    })));
   }
-  // The shopping list shows the item's name rather than the recipe's wording, so list all its matches there.
+  // The shopping list shows one name rather than each recipe's wording, so list all its matches there.
   const forget = item ? (item.key === key ? item.aliases : [name]) : [];
   for (const alias of forget) {
     menu.addItem((i) => i.setTitle(`Forget "${alias}" = ${item!.name}`).setIcon("unlink").onClick(() => edit((t) => removeAlias(t, alias))));
