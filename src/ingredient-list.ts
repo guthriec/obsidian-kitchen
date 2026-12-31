@@ -1,6 +1,6 @@
 import { type App, Menu, setIcon } from "obsidian";
 import { type Ingredient, nameKey, parseIngredient } from "./core/ingredients.ts";
-import { findItem, isTracked, LEVEL_LABEL, LEVELS, type PantryItem, matchTo, pantryName, removeAlias, setLevel, sharedKey, type Status, statusOf } from "./core/pantry.ts";
+import { findItem, isTracked, LEVEL_LABEL, LEVELS, type PantryItem, matchTo, pantryName, removeAlias, setLevel, sharedKey, type Status, statusOf, takeOut } from "./core/pantry.ts";
 import { isNotBuying, type Meal, setNotBuying } from "./core/plan.ts";
 import { MatchModal } from "./modals.ts";
 import type { KitchenStore } from "./store.ts";
@@ -74,7 +74,10 @@ export function ingredientMenu(host: IngredientHost, e: MouseEvent, name: string
       .onClick(() => edit((t) => setLevel(t, item?.name ?? name, value))));
   }
   menu.addSeparator();
-  if (isTracked(item)) menu.addItem((i) => i.setTitle("Show in pantry").setIcon("package").onClick(() => host.run(() => host.showInPantry(item.key))));
+  if (isTracked(item)) {
+    menu.addItem((i) => i.setTitle("Show in pantry").setIcon("package").onClick(() => host.run(() => host.showInPantry(item.key))));
+    menu.addItem((i) => i.setTitle(`Remove "${item.name}" from pantry`).setIcon("package-minus").onClick(() => edit((t) => takeOut(t, item.key))));
+  }
   // A pantry item's own name can't be matched to something else. Those are combined in the Pantry tab.
   if (!isTracked(item) || item.key !== key) {
     menu.addItem((i) => i.setTitle(item && item.key !== key ? "Same as something else…" : "Same as…").setIcon("link").onClick(() => host.run(async () => {

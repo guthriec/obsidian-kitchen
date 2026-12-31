@@ -2,7 +2,7 @@ import { FileView, Keymap, Notice, setIcon, type ViewStateResult, type Workspace
 import { addDays, formatDate, toIso, weekDates, weekToShow } from "./core/dates.ts";
 import { formatNumber, type Ingredient } from "./core/ingredients.ts";
 import {
-  editItem, findItem, isTracked, type Level, LEVEL_LABEL, LEVELS, type PantryItem, pantryName, removeItem, setLevel, sharedKey, statusOf,
+  editItem, findItem, isTracked, type Level, LEVEL_LABEL, LEVELS, type PantryItem, pantryName, removeItem, setLevel, sharedKey, statusOf, takeOut,
 } from "./core/pantry.ts";
 import { addMeal, addNote, editNote, type Meal, removeMeal, removeMeals, setCooked, setIngredients, setScale } from "./core/plan.ts";
 import { addExtra, boughtKeys, type ParsedLine, removeLines, RESTOCK, RESTOCK_TITLE, type Section, SECTION_TITLE, setChecked } from "./core/shopping.ts";
@@ -339,13 +339,13 @@ export class KitchenView extends FileView implements IngredientHost {
     const items = [...used.values()];
     new ReviewModal<Level | "remove">(this.app, {
       title,
-      intro: "How much is left of the pantry items this used? Out keeps an item in your pantry list; Remove deletes it.",
+      intro: "How much is left of the pantry items this used? Out keeps an item in your pantry list; Remove takes it out.",
       choices: [...LEVEL_CHOICES, { value: "remove", label: "Remove" }],
       rows: items.map((i) => ({ label: i.name, value: i.level })),
       save: (values) => this.store.editPantry((text) => items.reduce((t, item, i) => {
         const v = values[i]!;
         if (v === item.level) return t;
-        return v === "remove" ? removeItem(t, item.key) : setLevel(t, item.name, v);
+        return v === "remove" ? takeOut(t, item.key) : setLevel(t, item.name, v);
       }, text)),
     }).open();
   }
@@ -476,7 +476,7 @@ export class KitchenView extends FileView implements IngredientHost {
       for (const item of items) {
         const row = this.renderPantryItem(root, item, pantry);
         segmented(row, item.name, LEVEL_CHOICES, level, (v) => this.run(() => this.store.editPantry((t) => setLevel(t, item.name, v))));
-        this.iconButton(row, "trash-2", `Remove ${item.name}`, () => this.run(() => this.store.editPantry((t) => removeItem(t, item.key))));
+        this.iconButton(row, "package-minus", `Remove ${item.name} from pantry`, () => this.run(() => this.store.editPantry((t) => takeOut(t, item.key))));
       }
     }
     const untracked = shown.filter((i) => !isTracked(i)).sort((a, b) => a.name.localeCompare(b.name));

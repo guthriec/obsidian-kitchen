@@ -104,6 +104,12 @@ export function setLevel(markdown: string, name: string, level: Listing): string
   return insert(removeItem(markdown, found.key), line.text, level);
 }
 
+/** Stop keeping an item in the pantry. If it has other names, it stays listed outside the pantry so they still match. */
+export function takeOut(markdown: string, key: string): string {
+  const item = parsePantry(markdown).find((i) => i.key === key);
+  return item?.aliases.length ? setLevel(markdown, item.name, "none") : removeItem(markdown, key);
+}
+
 function setAliases(line: string, aliases: string[]): string {
   const bare = line.replace(/\s*\(aka [^)]*\)/i, "").trimEnd();
   return aliases.length ? `${bare} (aka ${aliases.join(", ")})` : bare;

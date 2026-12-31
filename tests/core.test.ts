@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { addDays, startOfWeek, weekDates, weekToShow } from "../src/core/dates.ts";
 import { addProperties, splitFrontmatter } from "../src/core/frontmatter.ts";
 import { covers, nameKey, parseIngredient, parseIngredientLine, scaleIngredient, totalAmount } from "../src/core/ingredients.ts";
-import { addAlias, editItem, EMPTY_PANTRY, findItem, matchTo, pantryName, parsePantry, removeAlias, removeItem, setLevel, statusOf } from "../src/core/pantry.ts";
+import { addAlias, editItem, EMPTY_PANTRY, findItem, matchTo, pantryName, parsePantry, removeAlias, removeItem, setLevel, statusOf, takeOut } from "../src/core/pantry.ts";
 import { addMeal, addNote, editNote, setIngredients, EMPTY_PLAN, parsePlan, removeMeal, setCooked, setScale, isNotBuying, setNotBuying } from "../src/core/plan.ts";
 import { parseRecipe, parseServings, renderRecipe } from "../src/core/recipe.ts";
 import { addExtra, boughtKeys, buildShopping, parseShopping, removeLines, renderShopping, setChecked } from "../src/core/shopping.ts";
@@ -460,6 +460,23 @@ test("matches between things outside the pantry are kept without stocking them",
   assert.doesNotMatch(removeAlias(removeAlias(md, "scallions"), "green onions"), /onion/);
   assert.match(editItem(md, "spring onion", "Spring onions", ["scallions"]), /- Spring onions \(aka scallions\)\n/);
   assert.doesNotMatch(editItem(md, "spring onion", "Spring onions", []), /onion/);
+});
+
+test("taking an item out of the pantry keeps its other names", () => {
+  const md = "# Pantry\n\n## Plenty\n\n- Rice (aka basmati rice)\n- Salt\n";
+  assert.equal(takeOut(md, "salt"), "# Pantry\n\n## Plenty\n\n- Rice (aka basmati rice)\n");
+  const out = takeOut(md, "rice");
+  assert.equal(out, "# Pantry\n\n## Plenty\n\n- Salt\n\n## Not in pantry\n\n- Rice (aka basmati rice)\n");
+  const { status, item } = statusOf(parsePantry(out), parseIngredient("200 g basmati rice"));
+  assert.deepEqual([status, item?.name], ["shop", "Rice"]);
+  assert.equal(takeOut(out, "missing"), out);
+
+  // A restock line goes away, even though the item is still listed for its names.
+  const low = parsePantry(setLevel(md, "rice", "low"));
+  const list = renderShopping("2027-01-04", buildShopping([], low), low);
+  assert.match(list, /Rice/);
+  const after = parsePantry(out);
+  assert.doesNotMatch(renderShopping("2027-01-04", buildShopping([], after), after, list, new Set(["rice"])), /Rice/);
 });
 
 test("shopping: things matched outside the pantry share a line and a tick", () => {
